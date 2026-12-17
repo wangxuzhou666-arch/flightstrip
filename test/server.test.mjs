@@ -1,5 +1,5 @@
 // End to end through the CLI and the built server bundle (dist/server.js): demo mode and a first run on a machine with
-// no Claude Code data. HOME points at a temp dir, a fake `claude` and `open` on PATH record any call, and the real
+// no Claude Code data. HOME points at a temp dir, a fake `claude`, `open` and `xdg-open` on PATH record any call, and the real
 // ~/.claude and ~/.flightstrip are never involved.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
@@ -25,7 +25,7 @@ after(() => {
   for (const dir of roots) rmSync(dir, { recursive: true, force: true })
 })
 
-/** A temp HOME with a fake `claude` and `open` (each appends its arguments to a log) first on PATH, and a canary session in ~/.claude */
+/** A temp HOME with a fake `claude`, `open` and `xdg-open` (each appends its arguments to a log; the CLI opens the browser with `open` on macOS and `xdg-open` on Linux) first on PATH, and a canary session in ~/.claude */
 function sandbox() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'fs-server-')))
   roots.push(root)
@@ -34,7 +34,7 @@ function sandbox() {
   mkdirSync(bin)
   mkdirSync(join(home, '.claude', 'sessions'), { recursive: true })
   const calls = join(root, 'calls.log')
-  for (const name of ['claude', 'open']) {
+  for (const name of ['claude', 'open', 'xdg-open']) {
     writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> "${calls}"\n`)
     chmodSync(join(bin, name), 0o755)
   }
