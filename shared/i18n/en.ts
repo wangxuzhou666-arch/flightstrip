@@ -284,6 +284,7 @@ export const en = {
   'model.paused.cost': 'one call cost {cost} USD over {turns} turns, more than expected, so these calls are off until flightstrip restarts',
   'model.paused.hourly': '{count} calls in the last hour reached the limit; they resume at {time}',
   'model.paused.memory': 'memory is tight, and flightstrip starts nothing new until it eases',
+  'model.paused.failed': 'the last call failed ({reason}); it tries again later',
   'hogs.error.ended': '{name} has already ended',
   'hogs.error.replaced': '{name} has already ended; this row is now {now}',
   'hogs.error.refused': 'No permission to signal {count} of its processes',

@@ -17,14 +17,16 @@ interface Budget {
   perHour: number
   /** A single call costing more than this switches the model off */
   maxCostUsd: number
+  /** The same limit for a Claude Code without --safe-mode, where every call carries thousands of extra tokens */
+  maxCostUnsafeUsd: number
   recentCalls: number[]
   /** Set when the cost guard trips: what that call cost and how many turns it took */
   tripped: { cost: number | undefined; turns: number | undefined } | null
 }
 
 const budgets: Record<Model, Budget> = {
-  haiku: { perHour: 90, maxCostUsd: 0.02, recentCalls: [], tripped: null },
-  sonnet: { perHour: 30, maxCostUsd: 0.03, recentCalls: [], tripped: null },
+  haiku: { perHour: 90, maxCostUsd: 0.02, maxCostUnsafeUsd: 0.02, recentCalls: [], tripped: null },
+  sonnet: { perHour: 30, maxCostUsd: 0.03, maxCostUnsafeUsd: 0.1, recentCalls: [], tripped: null },
 }
 
 const HOUR_MS = 3_600_000
@@ -70,20 +72,20 @@ function parseReply(stdout: string): Reply | null {
   }
 }
 
-/** One call over the cost limit, or more than one turn (it must not use tools), switches the model off */
-function guardCost(model: Model, reply: Reply): void {
-  const budget = budgets[model]
-  if ((reply.total_cost_usd ?? 0) > budget.maxCostUsd || (reply.num_turns ?? 0) > 1) {
-    budget.tripped = { cost: reply.total_cost_usd, turns: reply.num_turns }
-    console.warn(`[model] one ${model} call cost ${reply.total_cost_usd} USD over ${reply.num_turns} turns, more than expected; ${model} is now off`)
-  }
-}
-
 // --safe-mode leaves out CLAUDE.md files and the skills list, which a text rewrite has no use for. Measured 2026-12-24:
 // they were about 8,500 tokens a call, and without them a Sonnet call went from 0.04 to 0.004 USD.
 // A Claude Code from before the flag refuses to start with it, so after that error the calls go on without it
 let safeMode = true
 const NO_SAFE_MODE = /unknown option.*--safe-mode/i
+
+/** One call over the cost limit, or more than one turn (it must not use tools), switches the model off */
+function guardCost(model: Model, reply: Reply): void {
+  const budget = budgets[model]
+  if ((reply.total_cost_usd ?? 0) > (safeMode ? budget.maxCostUsd : budget.maxCostUnsafeUsd) || (reply.num_turns ?? 0) > 1) {
+    budget.tripped = { cost: reply.total_cost_usd, turns: reply.num_turns }
+    console.warn(`[model] one ${model} call cost ${reply.total_cost_usd} USD over ${reply.num_turns} turns, more than expected; ${model} is now off`)
+  }
+}
 
 interface RunFailure extends Error {
   stdout?: string

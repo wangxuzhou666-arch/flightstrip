@@ -84,7 +84,7 @@ test('G2 sorted once you said something, asked again only when the opening grows
   assert.equal(JSON.parse(readFileSync(join(state, 'categories.json'), 'utf8')).a.category, 'work')
 })
 
-test('G3 a scheduled task opening with the same template takes the known group without a call; a short opening is no template', async () => {
+test('G3 a scheduled task opening with the same template takes the known group without a call; a shared heading or a short opening is no template', async () => {
   const nightly = (day) => `This is the unattended nightly check for 2026-12-${day}: nobody is watching, so ask no questions`
   const before = calls().length
   reply('tools')
@@ -94,6 +94,15 @@ test('G3 a scheduled task opening with the same template takes the known group w
   requestCategory(job('cron-2', nightly(24)))
   await until(() => categoryOf('cron-2') === 'tools')
   assert.equal(calls().length, before + 1)
+  // Two different tasks handed over with the same long heading are sorted one by one
+  const heading = 'Handoff from the previous conversation. Read all of it, restate the goal, then carry on with the next step below.'
+  requestCategory(job('handoff-1', `${heading} Fix the build of the backup script.`))
+  await until(() => categoryOf('handoff-1') === 'life')
+  reply('work')
+  requestCategory(job('handoff-2', `${heading} Prepare the review for Monday.`))
+  await until(() => categoryOf('handoff-2') === 'work')
+
+  reply('life')
   requestCategory(job('short-1', 'carry on'))
   await until(() => categoryOf('short-1') === 'life')
   reply('learning')
@@ -110,17 +119,22 @@ test('G4 a reply without a group is a failure: it waits before the next try, and
   await settle()
   assert.equal(categoryOf('b'), null)
   assert.equal(categoryOf('a'), 'work')
+  assert.match(groupingPausedReason(), /no group name in the reply/, 'the board says why nothing gets sorted')
   requestCategory(job('b', 'just chatting'))
   await settle()
   assert.equal(calls().length, before + 2, 'no retry right away')
 })
 
-test('M1 a Claude Code from before --safe-mode: the call is repeated without it, and later calls leave it out', async () => {
+test('M1 a Claude Code from before --safe-mode: the call is repeated without it, later calls leave it out, and their higher cost is expected', async () => {
   writeFileSync(join(home, 'old-version'), '')
   reply('hello')
   assert.equal(await ask('haiku', 'test', 'system', 'input'), 'hello')
   assert.equal(await ask('haiku', 'test', 'system', 'input'), 'hello')
   assert.deepEqual(calls().slice(-2).map((call) => call.safeMode), [false, false])
+  reply('tools', 0.04)
+  requestCategory(job('old', 'tidy up my dotfiles'))
+  await until(() => categoryOf('old') === 'tools')
+  assert.equal(groupingPausedReason(), null, 'sorting goes on')
 })
 
 test('M2 one call over the cost limit stops Sonnet with a reason, and Haiku goes on', async () => {

@@ -1,7 +1,7 @@
 // Sorts each new session into one of five fixed groups: its title, folder and opening messages go to Sonnet, which picks
 // one. Not asked again while the opening (at most 3 messages) stays the same, so a session costs 1 to 3 calls while you
 // type those and never changes group afterwards. A scheduled task opens with the same template every time, only dates and
-// numbers differ: it takes the group it got last time without a call.
+// numbers differ: it takes the group it already has without a call.
 // Results are stored in categories.json in the state dir, so a restart doesn't recompute. Only requested while the
 // dashboard is open (collect is driven by refresh). With FLIGHTSTRIP_BRIEFS=off none of this runs and there are no groups.
 // The group is stored as an id, so switching the page's language costs nothing
@@ -58,6 +58,8 @@ let started = false
 let onUpdate: () => void = () => {}
 const pending = new Map<string, CategoryJob>()
 let working = false
+/** Why the latest try failed; null once one succeeds */
+let lastFailure: string | null = null
 
 export async function startCategories(onDone: () => void): Promise<void> {
   if (!config.briefsEnabled) return
@@ -71,9 +73,10 @@ export function categoryOf(sessionId: string): Category | null {
   return entries[sessionId]?.category ?? null
 }
 
-/** Why sorting is stopped right now; null while it runs as usual */
+/** Why sessions aren't being sorted right now; null while it runs as usual */
 export function groupingPausedReason(): string | null {
-  return pausedReason('sonnet') ?? (memoryTight() ? serverT('model.paused.memory') : null)
+  const stopped = pausedReason('sonnet') ?? (memoryTight() ? serverT('model.paused.memory') : null)
+  return stopped ?? (lastFailure === null ? null : serverT('model.paused.failed', { reason: lastFailure }))
 }
 
 function categoryInput(job: CategoryJob): string {
@@ -92,16 +95,14 @@ function keyOf(opening: string[]): string {
   return createHash('sha1').update(`v${PROMPT_VERSION}\n${opening.join('\n\u0000')}`).digest('hex').slice(0, 16)
 }
 
-// This much of each message is its template. An opening shorter than TEMPLATE_MIN ("carry on from yesterday") says
-// nothing about being the same task, so it has none
-const TEMPLATE_HEAD = 80
+// An opening shorter than this ("carry on from yesterday") says nothing about being the same task, so it has no template
 const TEMPLATE_MIN = 24
 
-/** The start of the opening without its digits, plus the folder. The same one = the same scheduled task, or a
- *  conversation forked off the same start */
+/** The opening without its digits, plus the folder. The same one = the same scheduled task, or a conversation forked off
+ *  the same start. All of it counts, not just its first line: two different tasks can open with the same heading */
 function templateOf({ cwd, opening }: CategoryJob): string | null {
-  const heads = opening.map((text) => text.replace(/[\d\s]+/g, '').slice(0, TEMPLATE_HEAD))
-  return heads[0].length < TEMPLATE_MIN ? null : keyOf([cwd, ...heads])
+  const texts = opening.map((text) => text.replace(/[\d\s]+/g, ''))
+  return texts[0].length < TEMPLATE_MIN ? null : keyOf([cwd, ...texts])
 }
 
 function knownCategory(job: CategoryJob): Category | null {
@@ -162,11 +163,13 @@ async function classify(job: CategoryJob): Promise<void> {
     entry.template = templateOf(job)
     entry.failedAt = null
     entry.failures = 0
+    lastFailure = null
   } catch (err) {
     // A session already in a group stays there, a new one stays under "Not sorted yet"; retried after a while, longer
     // after each failure in a row
     entry.failedAt = Date.now()
     entry.failures += 1
+    lastFailure = (err as Error).message
     console.warn(`[category] ${job.sessionId.slice(0, 8)}: ${(err as Error).message}`)
   }
 }

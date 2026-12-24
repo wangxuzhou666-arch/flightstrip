@@ -276,6 +276,7 @@ export const zh: Dictionary = {
   'model.paused.cost': '单次花了 {cost} 美元、{turns} 轮，超出预期，已停用，重启 flightstrip 后恢复',
   'model.paused.hourly': '这一小时已经调了 {count} 次，到上限了，{time} 恢复',
   'model.paused.memory': '内存吃紧，flightstrip 先不起新进程，压力过去就接着分',
+  'model.paused.failed': '上一次调用没成（{reason}），过一阵会自己再试',
   'hogs.error.ended': '{name} 已经结束了',
   'hogs.error.replaced': '{name} 已经结束了，这一行现在是 {now}',
   'hogs.error.refused': '{count} 个进程没有权限处理',
