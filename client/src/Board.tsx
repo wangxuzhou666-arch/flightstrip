@@ -1,22 +1,18 @@
 // Main page, laid out as a monitoring wall: a top bar, then a band of readings (sessions by state, this machine, the
-// weekly limit), then the grouped tiles on the left with the memory ranking and the running jobs fixed in a rail on the
-// right. Clicking a tile slides its details in from the right.
-// Only two tabs: #/ overview (grouped the way you arranged it) and #/jobs background jobs. Retired sessions fold into
-// the bottom of the overview. The language toggle sits at the right end of the top bar.
+// weekly limit), then the grouped tiles on the left with the memory ranking fixed in a rail on the right. Clicking a tile
+// slides its details in from the right. Retired sessions fold into the bottom of the overview. The language toggle sits
+// at the right end of the top bar.
 import { Fragment, useEffect, useState } from 'react'
 import { type Lang, langFromLocale, type MessageKey } from '../../shared/i18n/index.ts'
-import type { AgentStrip, BackgroundJob, Bay, Snapshot } from '../../shared/types.ts'
+import type { AgentStrip, Bay, Snapshot } from '../../shared/types.ts'
 import { postLang } from './api.ts'
 import { GroupedOverview, useReveal } from './Groups.tsx'
 import { Hogs } from './Hogs.tsx'
 import { I18nProvider, useI18n } from './i18n.tsx'
-import { JobProgressRow, JobSignals, showsTail } from './JobSignals.tsx'
 import { Machine } from './Machine.tsx'
-import { JobLine, SessionDrawer, type Stage, StageIcon, StageMark } from './SessionCard.tsx'
+import { SessionDrawer, type Stage, StageIcon } from './SessionCard.tsx'
 import { Usage } from './Usage.tsx'
 import { type Connection, useSnapshot } from './useSnapshot.ts'
-
-type Tab = 'overview' | 'jobs'
 
 const APP_NAME = 'flightstrip'
 // Each language names itself, so the toggle reads the same whichever one is showing
@@ -73,92 +69,6 @@ function Counts({ snapshot, onOpen }: { snapshot: Snapshot; onOpen: (strip: Agen
   )
 }
 
-/** Lower block of the rail: the background jobs running right now, and which session started each */
-function Running({ snapshot, onOpen }: { snapshot: Snapshot; onOpen: (strip: AgentStrip) => void }) {
-  const { t } = useI18n()
-  const now = snapshot.takenAt
-  const rows = snapshot.strips.flatMap((strip) => strip.jobs.filter((job) => job.status === 'running').map((job) => ({ job, strip })))
-  rows.sort((a, b) => a.job.startedAt - b.job.startedAt)
-  return (
-    <section className="panel" aria-label={t('running.title')}>
-      <h2 className="panel-title">{t('running.title')}<span>{t('running.count', { n: rows.length })}</span></h2>
-      {rows.length === 0 ? (
-        <p className="running-empty">{t('running.empty')}</p>
-      ) : (
-        <ul className="running">
-          {rows.map(({ job, strip }) => (
-            <li key={`${strip.sessionId}-${job.id}`}>
-              <JobLine job={job} now={now} />
-              <button type="button" className="text-link running-by" title={t('session.open', { name: strip.name })} onClick={() => onOpen(strip)}>{strip.name}</button>
-              {job.progress !== null && <JobProgressRow progress={job.progress} />}
-              <JobSignals job={job} now={now} />
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  )
-}
-
-const JOB_STAGE = {
-  running: { tone: 'ongoing', label: 'jobs.stage.running' },
-  failed: { tone: 'err', label: 'jobs.stage.failed' },
-  completed: { tone: 'ok', label: 'jobs.stage.completed' },
-  stopped: { tone: 'idle', label: 'jobs.stage.stopped' },
-} as const satisfies Record<BackgroundJob['status'], { tone: Stage['tone']; label: MessageKey }>
-
-function Jobs({ snapshot }: { snapshot: Snapshot }) {
-  const { t, fmt } = useI18n()
-  const now = snapshot.takenAt
-  const rows = snapshot.strips.flatMap((strip) => strip.jobs.map((job) => ({ job, strip })))
-  const order = (job: BackgroundJob) => (job.status === 'running' ? 0 : job.status === 'failed' ? 1 : 2)
-  rows.sort((a, b) => order(a.job) - order(b.job) || (b.job.endedAt ?? b.job.startedAt) - (a.job.endedAt ?? a.job.startedAt))
-  return (
-    <section className="panel jobs-panel" aria-label={t('tabs.jobs')}>
-      <h2 className="panel-title">{t('tabs.jobs')}<span>{t('jobs.count', { n: rows.length })}</span></h2>
-      {rows.length === 0 ? (
-        <p className="running-empty">{t('jobs.empty')}</p>
-      ) : (
-        <ul className="rows">
-          {rows.map(({ job, strip }) => {
-            const stage = JOB_STAGE[job.status]
-            const sub = job.status === 'running' ? t('jobs.runningFor', { span: fmt.span(job.startedAt, now) }) : job.endedAt === null ? '' : fmt.clock(job.endedAt)
-            const meta = job.endedAt === null
-              ? t('jobs.meta', { session: strip.name, time: fmt.clock(job.startedAt) })
-              : t('jobs.metaTook', { session: strip.name, time: fmt.clock(job.startedAt), span: fmt.span(job.startedAt, job.endedAt) })
-            return (
-              <li key={`${strip.sessionId}-${job.id}`} className="row" data-attn={job.status === 'failed' ? 'err' : undefined}>
-                <span className="row-stage"><StageMark stage={{ tone: stage.tone, label: t(stage.label), sub }} /></span>
-                <span className="row-body">
-                  <span className="row-title" title={job.description}>{job.name}</span>
-                  <span className="row-meta">{meta}</span>
-                  {job.progress !== null && <JobProgressRow progress={job.progress} />}
-                  <JobSignals job={job} now={now} />
-                  {showsTail(job) && <code className="job-tail" title={t('jobline.tail')}>{job.tail}</code>}
-                  <details className="row-more">
-                    <summary>{t('jobs.command')}</summary>
-                    <code className="mono">{job.command}</code>
-                  </details>
-                </span>
-              </li>
-            )
-          })}
-        </ul>
-      )}
-    </section>
-  )
-}
-
-function useTab(): Tab {
-  const [hash, setHash] = useState(window.location.hash)
-  useEffect(() => {
-    const onChange = () => setHash(window.location.hash)
-    window.addEventListener('hashchange', onChange)
-    return () => window.removeEventListener('hashchange', onChange)
-  }, [])
-  return hash === '#/jobs' ? 'jobs' : 'overview'
-}
-
 /** Two quiet text buttons; the active one is marked like the active tab. The page switches when the snapshot comes back in the new language */
 function LangToggle({ onFailure }: { onFailure: (message: string | null) => void }) {
   const { lang, t } = useI18n()
@@ -181,7 +91,6 @@ function LangToggle({ onFailure }: { onFailure: (message: string | null) => void
 
 function Page({ snapshot, connection }: { snapshot: Snapshot | null; connection: Connection }) {
   const { t } = useI18n()
-  const tab = useTab()
   const { collapsed, toggle, reveal } = useReveal()
   const [openId, setOpenId] = useState<string | null>(null)
   const [langFailure, setLangFailure] = useState<string | null>(null)
@@ -204,16 +113,9 @@ function Page({ snapshot, connection }: { snapshot: Snapshot | null; connection:
       return
     }
     setOpenId(strip.sessionId)
-    // Opened from the band or the rail: back to the overview, its group expanded, its tile in view
-    if (tab !== 'overview') window.location.hash = '#/'
+    // Opened from the band: its group expanded, its tile in view
     reveal(strip)
   }
-
-  const jobCount = snapshot?.strips.reduce((n, s) => n + s.jobs.length, 0) ?? 0
-  const tabs: { id: Tab; href: string; label: string; count?: number }[] = [
-    { id: 'overview', href: '#/', label: t('tabs.overview') },
-    { id: 'jobs', href: '#/jobs', label: t('tabs.jobs'), count: jobCount },
-  ]
 
   return (
     <div className="page">
@@ -236,14 +138,6 @@ function Page({ snapshot, connection }: { snapshot: Snapshot | null; connection:
           </svg>
           {APP_NAME}
         </h1>
-        <nav className="tabs" aria-label={t('tabs.label')}>
-          {tabs.map((tabItem) => (
-            <a key={tabItem.id} className="tab" href={tabItem.href} aria-current={tabItem.id === tab ? 'page' : undefined}>
-              {tabItem.label}
-              {tabItem.count !== undefined && tabItem.count > 0 && <span className="count">{tabItem.count}</span>}
-            </a>
-          ))}
-        </nav>
         <Status snapshot={snapshot} connection={connection} />
         <LangToggle onFailure={setLangFailure} />
       </header>
@@ -264,26 +158,19 @@ function Page({ snapshot, connection }: { snapshot: Snapshot | null; connection:
             <Usage usage={snapshot.usage} now={snapshot.takenAt} />
           </section>
 
-          {tab === 'overview' ? (
-            <div className="body">
-              <main className="main">
-                <GroupedOverview snapshot={snapshot} collapsed={collapsed} toggle={toggle} openId={openId} onOpen={open} />
-              </main>
-              <aside className="rail" aria-label={t('rail.label')}>
-                {snapshot.hogs !== null && (
-                  <Hogs hogs={snapshot.hogs} machine={snapshot.machine} briefsHeld={snapshot.briefsHeld} briefsEnabled={snapshot.briefsEnabled} now={snapshot.takenAt} />
-                )}
-                <Running snapshot={snapshot} onOpen={open} />
-              </aside>
-            </div>
-          ) : (
-            <main className="body body--single">
-              <Jobs snapshot={snapshot} />
+          <div className="body">
+            <main className="main">
+              <GroupedOverview snapshot={snapshot} collapsed={collapsed} toggle={toggle} openId={openId} onOpen={open} />
             </main>
-          )}
+            {snapshot.hogs !== null && (
+              <aside className="rail" aria-label={t('rail.label')}>
+                <Hogs hogs={snapshot.hogs} machine={snapshot.machine} briefsHeld={snapshot.briefsHeld} briefsEnabled={snapshot.briefsEnabled} now={snapshot.takenAt} />
+              </aside>
+            )}
+          </div>
 
           {openStrip !== null && (
-            <SessionDrawer strip={openStrip} groups={snapshot.groups} now={snapshot.takenAt} windowMs={snapshot.windowMs}
+            <SessionDrawer strip={openStrip} now={snapshot.takenAt} windowMs={snapshot.windowMs}
               briefsEnabled={snapshot.briefsEnabled} onClose={() => setOpenId(null)} />
           )}
         </>

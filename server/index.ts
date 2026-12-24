@@ -1,5 +1,5 @@
 // Local dashboard server: listens on 127.0.0.1 only, pushes snapshots to the browser over SSE,
-// and exposes a few write actions (retire, rename, groups, language, and pausing or ending a row of the memory ranking).
+// and exposes a few write actions (retire, rename, language, and pausing or ending a row of the memory ranking).
 // Refreshes are driven by file changes (session state, background jobs, transcripts and usage push
 // as soon as they hit disk); polling is only a fallback. Nothing is collected while no browser is connected,
 // except the memory alert (alerts.ts).
@@ -13,11 +13,11 @@ import { isLang } from '../shared/i18n/index.ts'
 import type { AgentStrip } from '../shared/types.ts'
 import { loadRetired, renameSession, retire, retiredSessions, unretire } from './actions.ts'
 import { startBriefs } from './brief.ts'
+import { startCategories } from './categories.ts'
 import { startAlerts } from './alerts.ts'
 import { collectSnapshot } from './collect.ts'
 import { config, DEV_CLIENT_PORT } from './config.ts'
 import { type HogAction, signalHog } from './hogs.ts'
-import { assignGroup, createGroup, deleteGroup, loadGroups, moveGroup, renameGroup } from './groups.ts'
 import { loadLang, saveLang, serverT } from './lang.ts'
 import { startUsageRefresh, stopUsageRefresh } from './usageRefresh.ts'
 
@@ -39,8 +39,7 @@ const ALLOWED_HOSTS = new Set([
 // Extra guard for writes: only accept requests from the local page
 // (Origin match + custom header, which other sites' forms and simple requests can't send)
 const ALLOWED_ORIGINS = new Set([...ALLOWED_HOSTS].map((host) => `http://${host}`))
-const ACTION_ROUTE = /^\/api\/sessions\/([0-9a-f-]{36})\/(rename|retire|unretire|group)$/
-const GROUP_ROUTE = /^\/api\/groups\/(create|rename|delete|move)$/
+const ACTION_ROUTE = /^\/api\/sessions\/([0-9a-f-]{36})\/(rename|retire|unretire)$/
 const HOG_ROUTE = /^\/api\/hogs\/(end|pause|resume)$/
 const SETTINGS_ROUTE = '/api/settings'
 // The write token. Host, Origin and X-Flightstrip can all be forged by any program on this machine: another user, or an
@@ -218,19 +217,7 @@ async function sessionAction(sessionId: string, action: string, body: Record<str
   const strip = latestStrips.get(sessionId)
   if (strip === undefined) throw new ActionError(404, serverT('error.sessionGone'))
   if (action === 'retire') return retire(strip)
-  if (action === 'group') return assignGroup(sessionId, body.groupId ?? null)
   await renameSession(sessionId, String(body.name ?? ''))
-}
-
-async function groupAction(op: string, body: Record<string, unknown>): Promise<Record<string, unknown> | void> {
-  if (op === 'create') {
-    // "New group…" on a card sends its sessionId: move that session into the new group right away
-    const sessionId = typeof body.sessionId === 'string' && latestStrips.has(body.sessionId) ? body.sessionId : null
-    return { id: await createGroup(body.name, sessionId) }
-  }
-  if (op === 'rename') return renameGroup(body.id, body.name)
-  if (op === 'delete') return deleteGroup(body.id)
-  return moveGroup(body.id, body.before ?? null)
 }
 
 async function settingsAction(body: Record<string, unknown>): Promise<void> {
@@ -287,12 +274,9 @@ const server = createServer((req, res) => {
   }
   const { pathname } = new URL(req.url ?? '/', `http://${req.headers.host}`)
   const action = ACTION_ROUTE.exec(pathname)
-  const groupOp = GROUP_ROUTE.exec(pathname)
   const hogOp = HOG_ROUTE.exec(pathname)
   if (action !== null) {
     void runWrite(req, res, `${action[2]} ${action[1]}`, (body) => sessionAction(action[1], action[2], body))
-  } else if (groupOp !== null) {
-    void runWrite(req, res, `group ${groupOp[1]}`, (body) => groupAction(groupOp[1], body))
   } else if (hogOp !== null) {
     void runWrite(req, res, `hog ${hogOp[1]}`, async (body) => ({ signalled: await signalHog(String(body.key ?? ''), typeof body.name === 'string' ? body.name : null, hogOp[1] as HogAction, body.force === true) }))
   } else if (pathname === SETTINGS_ROUTE) {
@@ -319,8 +303,10 @@ function listen(): Promise<void> {
 
 await loadLang()
 await loadRetired()
-await loadGroups()
-if (!config.demo) await startBriefs(requestRefresh)
+if (!config.demo) {
+  await startBriefs(requestRefresh)
+  await startCategories(requestRefresh)
+}
 try {
   await listen()
 } catch (err) {

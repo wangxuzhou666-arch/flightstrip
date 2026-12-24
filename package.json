@@ -1,7 +1,7 @@
 {
   "name": "flightstrip",
-  "version": "0.1.6",
-  "description": "Live local dashboard for your Claude Code sessions: one strip per session with goals, progress, context usage and background jobs.",
+  "version": "0.2.0",
+  "description": "Live local dashboard for your Claude Code sessions: one strip per session with its goal, progress and context usage, sorted into groups on its own.",
   "keywords": [
     "claude-code",
     "claude",

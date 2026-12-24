@@ -4,10 +4,9 @@ import type { Snapshot } from '../../shared/types.ts'
 
 export type Connection = 'connecting' | 'live' | 'lost'
 
-/** Which strip sits in which bay and group and in what order, and how the groups are arranged; the slide animation plays only when this changes */
+/** Which strip sits in which bay and group and in what order; the slide animation plays only when this changes */
 function layoutSignature(snapshot: Snapshot): string {
-  const strips = snapshot.strips.map((s) => `${s.sessionId}:${s.bay}:${s.groupId ?? ''}`).join('|')
-  return `${snapshot.groups.map((g) => g.id).join(',')}@${snapshot.ungroupedAt}#${strips}`
+  return snapshot.strips.map((s) => `${s.sessionId}:${s.bay}:${s.category ?? ''}`).join('|')
 }
 
 function prefersMotion(): boolean {

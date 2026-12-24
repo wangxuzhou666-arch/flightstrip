@@ -1,7 +1,8 @@
 // The data pipeline: when a background job counts as ended, bad page addresses, where "running for" starts, reading
 // Haiku's names, and telling a live session process from a reused pid.
 //   J (jobs): TaskStop ends a job; quiet output with nobody writing it ends one, a process still writing keeps it
-//     running; an exit line gives the status.
+//     running; an exit line gives the status; a tile names the job only while the state rests on it.
+//   O (opening): a message that is all paste, and a scheduled task's instructions, count as the opening.
 //   P (pages): an address with an impossible port is skipped, not a crash.
 //   T (time): the current state counts from the last unbroken run; a permission approval doesn't start a new turn.
 //   N (names): Haiku's numbered lines are matched by number.
@@ -25,7 +26,7 @@ process.env.FLIGHTSTRIP_STATE_DIR = join(home, 'state')
 
 const { digestTranscript, readSubagents } = await tsImport('../server/transcript.ts', import.meta.url)
 const { jobsOf, pagesOf } = await tsImport('../server/jobs.ts', import.meta.url)
-const { stateSinceOf, nextTurn } = await tsImport('../server/collect.ts', import.meta.url)
+const { backgroundOf, stateSinceOf, nextTurn } = await tsImport('../server/collect.ts', import.meta.url)
 const { parseNames } = await tsImport('../server/brief.ts', import.meta.url)
 const { parseStarts, sameStart } = await tsImport('../server/agents.ts', import.meta.url)
 
@@ -52,8 +53,7 @@ function outputFile(name, text, quietMs) {
   return path
 }
 
-const rawJob = (id, outputPath) => ({ id, description: id, command: id, startedAt: Date.now() - 60 * MIN, outputPath, status: null, endedAt: null })
-const same = (description) => description
+const rawJob = (id, outputPath) => ({ id, description: id, startedAt: Date.now() - 60 * MIN, outputPath, status: null, endedAt: null })
 
 // Seen 2026-11-11: a job stopped with TaskStop sometimes gets neither a notice nor a [killed] line, and showed as running
 test('J1 a TaskStop result marks its job stopped', async () => {
@@ -79,13 +79,37 @@ test('J2 a job whose output went quiet with nobody writing it is stopped; one a 
   await new Promise((done) => setTimeout(done, 300))
   utimesSync(silent, (Date.now() - 5 * MIN) / 1000, (Date.now() - 5 * MIN) / 1000)
   const fresh = outputFile('fresh.output', 'epoch 1/20\n', 0)
-  const jobs = await jobsOf({ orphan: rawJob('orphan', orphan), silent: rawJob('silent', silent), fresh: rawJob('fresh', fresh) }, same)
+  const jobs = await jobsOf({ orphan: rawJob('orphan', orphan), silent: rawJob('silent', silent), fresh: rawJob('fresh', fresh) })
   assert.deepEqual(Object.fromEntries(jobs.map((job) => [job.id, job.status])), { orphan: 'stopped', silent: 'running', fresh: 'running' })
 })
 
 test('J3 an exit line with nobody writing the file gives the status', async () => {
-  const [job] = await jobsOf({ done: rawJob('done', outputFile('done.output', 'ok\n[exited with code 1]\n', 0)) }, same)
+  const [job] = await jobsOf({ done: rawJob('done', outputFile('done.output', 'ok\n[exited with code 1]\n', 0)) })
   assert.equal(job.status, 'failed')
+})
+
+test('J4 a tile names a background job only when the chat has stopped and the state rests on that job', () => {
+  const running = { id: 'r', description: 'Run the suite', status: 'running', startedAt: 100, endedAt: null }
+  const failed = { id: 'f', description: 'Load test', status: 'failed', startedAt: 50, endedAt: 200 }
+  assert.deepEqual(backgroundOf({ bay: 'working', stateKind: 'idle', updatedAt: 150 }, [running]), { name: 'Run the suite', status: 'running', at: 100 })
+  assert.equal(backgroundOf({ bay: 'working', stateKind: 'working', updatedAt: 150 }, [running]), null, 'the chat itself is working')
+  assert.deepEqual(backgroundOf({ bay: 'needs', stateKind: 'idle', updatedAt: 150 }, [running, failed]), { name: 'Load test', status: 'failed', at: 200 })
+  assert.equal(backgroundOf({ bay: 'needs', stateKind: 'needs', updatedAt: 150 }, [failed]), null, 'the chat is asking you something')
+  assert.equal(backgroundOf({ bay: 'done', stateKind: 'idle', updatedAt: 300 }, [failed]), null, 'the chat moved on after the failure')
+})
+
+test('O1 the opening: a message that is all paste loses its tags, a scheduled task\'s instructions count, a hook\'s text does not', async () => {
+  const id = '22222222-2222-4222-8222-222222222222'
+  const t0 = Date.now() - 10 * MIN
+  const said = (text, more, i) => ({ type: 'user', timestamp: at(t0 + i * 1000), message: { content: text }, ...more })
+  transcript(id, [
+    said('<pasted_content id="a1">Plan the move to the new flat</pasted_content>', { turnOrigin: 'human' }, 0),
+    said('<system-reminder>not something you said</system-reminder>', { turnOrigin: 'human' }, 1),
+    said('Message from another session', { turnOrigin: 'peer' }, 2),
+    said('This is the nightly check, nobody is watching', { turnOrigin: 'sdk' }, 3),
+  ])
+  const digest = await digestTranscript(id)
+  assert.deepEqual(digest?.openingPrompts, ['Plan the move to the new flat', 'This is the nightly check, nobody is watching'])
 })
 
 // new URL used to throw here and the whole strip failed to read

@@ -29,8 +29,8 @@ Usage:
 
 Environment:
   PORT                      Port to listen on, default ${DEFAULT_PORT}. The dashboard only listens on 127.0.0.1
-  FLIGHTSTRIP_STATE_DIR     Where groups, summaries and session todos are kept, default ~/.flightstrip
-  FLIGHTSTRIP_BRIEFS        on (default) | off. off = no \`claude -p\` calls for goal, progress and job summaries
+  FLIGHTSTRIP_STATE_DIR     Where session todos, summaries and groups are kept, default ~/.flightstrip
+  FLIGHTSTRIP_BRIEFS        on (default) | off. off = no \`claude -p\` calls for summaries and for sorting sessions into groups
   FLIGHTSTRIP_CONTEXT_LINE  Token count the context meter treats as "full", default 400000
   FLIGHTSTRIP_LANG          en | zh. The language until you pick one with the toggle in the page, which is then remembered.
                             Default: your system language, English if it is not Chinese
@@ -99,7 +99,7 @@ function describeHealth(body) {
   return health?.app === 'flightstrip' ? { kind: 'flightstrip', demo: health.demo === true } : { kind: 'other' }
 }
 
-/** The board's address with the write token (#t=…) when there is one: the page keeps it, and renaming, grouping, pausing
+/** The board's address with the write token (#t=…) when there is one: the page keeps it, and renaming, retiring, pausing
  *  and ending need it. The token file is only readable by you; demo mode has none */
 function pairedUrl(url, demo) {
   if (demo) return url
@@ -118,7 +118,7 @@ function openBrowser(url, demo) {
   // The token isn't printed: terminal output ends up in logs and screenshots. Without a browser opened for you, running
   // flightstrip again opens one, paired
   if (command === null) {
-    console.log(`Open ${shown} in your browser. To rename, group or end things from it, open it with \`flightstrip\` from a terminal that can launch a browser.`)
+    console.log(`Open ${shown} in your browser. To rename, retire or end things from it, open it with \`flightstrip\` from a terminal that can launch a browser.`)
     return
   }
   const child = spawn(command, [url], { stdio: 'ignore', detached: true })

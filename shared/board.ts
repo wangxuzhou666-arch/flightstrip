@@ -77,12 +77,11 @@ export function arrange(allStrips: AgentStrip[], retired: ReadonlyMap<string, nu
   return { shown, retiredRows, revived }
 }
 
-/** The fixture strips as the board shows them: surface label, waiting-for-you line and group id added the way real sessions get them */
-export function demoBoardStrips(now: number, t: Translate, groupOf: (sessionId: string) => string | null): AgentStrip[] {
+/** The fixture strips as the board shows them: surface label and waiting-for-you line added the way real sessions get them */
+export function demoBoardStrips(now: number, t: Translate): AgentStrip[] {
   return demoStrips(now, t).map(({ entrypoint, waitingFor, ...strip }: DemoStrip): AgentStrip => ({
     ...strip,
     surface: surfaceOf(entrypoint, t),
     now: waitingFor === undefined ? strip.now : needsLine(waitingFor, strip.now, t),
-    groupId: groupOf(strip.sessionId),
   }))
 }

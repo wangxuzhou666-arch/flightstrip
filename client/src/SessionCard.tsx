@@ -1,14 +1,13 @@
-// A session is one tile on the overview: its stage, name, one line on how far it got, one running job or the next to-do,
-// and three figures (to-dos, context, memory). Clicking the name slides the details in from the right: the full to-do
-// list, progress, background jobs, the timeline and recent activity, with rename, regroup and retire up top
+// A session is one tile on the overview: its stage, name, one line on how far it got, the next to-do, and three figures
+// (to-dos, context, memory). Clicking the name slides the details in from the right: progress, the full to-do list, the
+// timeline and recent activity, with rename and retire up top
 import { useEffect, useState } from 'react'
 import type { MessageKey } from '../../shared/i18n/index.ts'
-import type { AgentStrip, BackgroundJob, SessionGroup } from '../../shared/types.ts'
-import { postAction, postGroup } from './api.ts'
+import type { AgentStrip, BackgroundRef } from '../../shared/types.ts'
+import { postAction } from './api.ts'
 import { formatBytes } from './format.ts'
 import { type I18n, useI18n } from './i18n.tsx'
-import { FolderIcon, RetireIcon } from './icons.tsx'
-import { JobProgressRow, JobSignals, showsTail } from './JobSignals.tsx'
+import { RetireIcon } from './icons.tsx'
 import { Timeline } from './Timeline.tsx'
 
 const CHECK_KEYS = { pass: 'ci.pass', fail: 'ci.fail', pending: 'ci.pending' } as const satisfies Record<'pass' | 'fail' | 'pending', MessageKey>
@@ -82,15 +81,15 @@ export function StageMark({ stage, withSub = true }: { stage: Stage; withSub?: b
   )
 }
 
-/** A background job squeezed into one line: icon, name, how long it has run or that it failed */
-export function JobLine({ job, now }: { job: BackgroundJob; now: number }) {
+/** The background job behind "Job running" or "Job failed" once the chat has stopped */
+function BackgroundLine({ background, now }: { background: BackgroundRef; now: number }) {
   const { t, fmt } = useI18n()
-  const running = job.status === 'running'
+  const tone = background.status === 'running' ? 'ongoing' : 'err'
   return (
-    <p className="tile-line" data-tone={running ? 'ongoing' : 'err'}>
-      <StageIcon tone={running ? 'ongoing' : 'err'} />
-      <span className="clamp1" title={job.description}>{job.name}</span>
-      <small>{running ? t('jobs.runningFor', { span: fmt.span(job.startedAt, now) }) : t('jobs.stage.failed')}</small>
+    <p className="tile-line" data-tone={tone}>
+      <StageIcon tone={tone} />
+      <span className="clamp1" title={background.name}>{background.name}</span>
+      <small>{background.status === 'running' ? t('background.runningFor', { span: fmt.span(background.at, now) }) : t('background.failedAt', { time: fmt.clock(background.at) })}</small>
     </p>
   )
 }
@@ -159,11 +158,10 @@ function Figures({ strip, briefsEnabled, contextLine }: { strip: AgentStrip; bri
   )
 }
 
-/** One line on a tile: a running or just-failed job first, otherwise the next unfinished to-do */
-function TileLine({ strip, now, windowMs }: { strip: AgentStrip; now: number; windowMs: number }) {
+/** One line on a tile: the background job its state rests on, otherwise the next unfinished to-do */
+function TileLine({ strip, now }: { strip: AgentStrip; now: number }) {
   const { t } = useI18n()
-  const job = strip.jobs.find((j) => j.status === 'running') ?? strip.jobs.find((j) => j.status === 'failed' && (j.endedAt ?? 0) >= now - windowMs)
-  if (job !== undefined) return <JobLine job={job} now={now} />
+  if (strip.background !== null) return <BackgroundLine background={strip.background} now={now} />
   const next = strip.todos?.find((todo) => !todo.done)
   if (next === undefined) return null
   return (
@@ -186,8 +184,8 @@ export function tileSummary(strip: AgentStrip): string {
   return stale ? strip.now : strip.progress
 }
 
-export function SessionTile({ strip, now, windowMs, briefsEnabled, contextLine, open, onOpen }: {
-  strip: AgentStrip; now: number; windowMs: number; briefsEnabled: boolean; contextLine: number; open: boolean; onOpen: () => void
+export function SessionTile({ strip, now, briefsEnabled, contextLine, open, onOpen }: {
+  strip: AgentStrip; now: number; briefsEnabled: boolean; contextLine: number; open: boolean; onOpen: () => void
 }) {
   const i18n = useI18n()
   const stage = stageOf(strip, now, i18n)
@@ -210,7 +208,7 @@ export function SessionTile({ strip, now, windowMs, briefsEnabled, contextLine, 
         </button>
       </h3>
       <p className="tile-progress clamp3">{summary}</p>
-      <TileLine strip={strip} now={now} windowMs={windowMs} />
+      <TileLine strip={strip} now={now} />
       <Figures strip={strip} briefsEnabled={briefsEnabled} contextLine={contextLine} />
     </li>
   )
@@ -260,44 +258,15 @@ function Goals({ strip, briefsEnabled }: { strip: AgentStrip; briefsEnabled: boo
   )
 }
 
-function JobRow({ job, now }: { job: BackgroundJob; now: number }) {
-  const { t, fmt } = useI18n()
-  const running = job.status === 'running'
-  return (
-    <li className={`job job--${job.status}`}>
-      <span className="job-name" title={job.description}>
-        <StageIcon tone={running ? 'ongoing' : 'err'} />
-        <span>{job.name}</span>
-      </span>
-      <span className="job-time">
-        {running
-          ? t('jobline.running', { time: fmt.clock(job.startedAt), span: fmt.span(job.startedAt, now) })
-          : t('jobline.failed', { time: fmt.clock(job.endedAt ?? job.startedAt) })}
-      </span>
-      {job.progress !== null && <JobProgressRow progress={job.progress} />}
-      <JobSignals job={job} now={now} />
-      {showsTail(job) && <code className="job-tail" title={t('jobline.tail')}>{job.tail}</code>}
-    </li>
-  )
-}
-
 function Updates({ strip, now, windowMs }: { strip: AgentStrip; now: number; windowMs: number }) {
   const { t, fmt } = useI18n()
-  // Only running and failed jobs here; finished or stopped ones are on the "background jobs" page
-  const shown = strip.jobs.filter((job) => job.status === 'running' || (job.status === 'failed' && (job.endedAt ?? 0) >= now - windowMs))
-  const quiet = strip.jobs.length - shown.length
   const nowLabel = strip.stateKind === 'working' ? t('progress.nowWorking') : strip.stateKind === 'needs' ? t('progress.nowNeeds') : t('progress.nowOther')
   return (
     <section className="updates" aria-label={t('progress.title')}>
       <h4>{t('progress.title')}{strip.progressAt !== null && <small>{t('progress.summarizedAt', { time: fmt.clock(strip.progressAt) })}</small>}</h4>
       {strip.progress !== null && <p className="progress">{strip.progress}</p>}
       <p className="now"><span className="now-label">{nowLabel}</span>{strip.now}</p>
-      {shown.length > 0 && (
-        <ul className="jobs" aria-label={t('tabs.jobs')}>
-          {shown.map((job) => <JobRow key={job.id} job={job} now={now} />)}
-        </ul>
-      )}
-      {quiet > 0 && <a className="text-link" href="#/jobs">{t('progress.moreJobs', { n: quiet })}</a>}
+      {strip.background !== null && <BackgroundLine background={strip.background} now={now} />}
       <Timeline strip={strip} now={now} windowMs={windowMs} />
     </section>
   )
@@ -392,38 +361,15 @@ function More({ strip }: { strip: AgentStrip }) {
   )
 }
 
-const NEW_GROUP = '__new__'
+type Mode = 'view' | 'renaming' | 'confirmRetire' | 'busy'
 
-/** Shows which group it is in; opening it gives a native dropdown whose last item creates a group */
-function GroupPicker({ strip, groups, disabled, onPick }: {
-  strip: AgentStrip; groups: SessionGroup[]; disabled: boolean; onPick: (value: string) => void
-}) {
-  const { t } = useI18n()
-  const current = groups.find((group) => group.id === strip.groupId)
-  return (
-    <span className="group-pick">
-      <FolderIcon />
-      <span className="group-pick-name">{current?.name ?? t('group.ungrouped')}</span>
-      <select aria-label={t('picker.moveTo')} title={t('picker.moveTo')} value={strip.groupId ?? ''} disabled={disabled}
-        onChange={(e) => onPick(e.target.value)}>
-        <option value="">{t('group.ungrouped')}</option>
-        {groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
-        <option value={NEW_GROUP}>{t('picker.newGroup')}</option>
-      </select>
-    </span>
-  )
-}
-
-type Mode = 'view' | 'renaming' | 'newGroup' | 'confirmRetire' | 'busy'
-
-export function SessionDrawer({ strip, groups, now, windowMs, briefsEnabled, onClose }: {
-  strip: AgentStrip; groups: SessionGroup[]; now: number; windowMs: number; briefsEnabled: boolean; onClose: () => void
+export function SessionDrawer({ strip, now, windowMs, briefsEnabled, onClose }: {
+  strip: AgentStrip; now: number; windowMs: number; briefsEnabled: boolean; onClose: () => void
 }) {
   const i18n = useI18n()
   const { t } = i18n
   const [mode, setMode] = useState<Mode>('view')
   const [draft, setDraft] = useState(strip.name)
-  const [groupDraft, setGroupDraft] = useState('')
   const [failure, setFailure] = useState<string | null>(null)
   // Retiring a live background session needs claude stop first, hence one extra confirmation; otherwise it just
   // collapses and can be restored any time under "Retired"
@@ -437,7 +383,7 @@ export function SessionDrawer({ strip, groups, now, windowMs, briefsEnabled, onC
   }, [strip.sessionId])
 
   useEffect(() => {
-    // Esc closes the details; while renaming or naming a group, Esc only cancels that step
+    // Esc closes the details; while renaming, Esc only cancels that
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && mode === 'view') onClose()
     }
@@ -461,15 +407,6 @@ export function SessionDrawer({ strip, groups, now, windowMs, briefsEnabled, onC
   const saveName = () => run(() => postAction(strip.sessionId, 'rename', { name: draft }))
   // A retired tile leaves the overview, so the details close with it
   const retireNow = () => run(() => postAction(strip.sessionId, 'retire'), onClose)
-  const pickGroup = (value: string) => {
-    if (value === NEW_GROUP) {
-      setGroupDraft('')
-      setMode('newGroup')
-    } else {
-      run(() => postAction(strip.sessionId, 'group', { groupId: value === '' ? null : value }))
-    }
-  }
-  const createGroup = () => run(() => postGroup('create', { name: groupDraft, sessionId: strip.sessionId }))
   const retireTitle = stopsProcess ? t('card.retireStop') : t('card.retireHide')
 
   return (
@@ -501,22 +438,12 @@ export function SessionDrawer({ strip, groups, now, windowMs, briefsEnabled, onC
           </a>
         )}
         <span className="drawer-tools">
-          <GroupPicker strip={strip} groups={groups} disabled={mode === 'busy'} onPick={pickGroup} />
           <button type="button" className="icon-btn" aria-label={retireTitle} title={retireTitle} disabled={mode === 'busy'}
             onClick={() => (stopsProcess ? setMode('confirmRetire') : retireNow())}>
             <RetireIcon />
           </button>
         </span>
       </div>
-      {mode === 'newGroup' && (
-        <form className="banner banner--plain" onSubmit={(e) => { e.preventDefault(); createGroup() }}>
-          <label className="visually-hidden" htmlFor={`group-${strip.sessionId}`}>{t('group.newName')}</label>
-          <input id={`group-${strip.sessionId}`} className="input" value={groupDraft} maxLength={30} autoFocus placeholder={t('group.namePlaceholder')}
-            onChange={(e) => setGroupDraft(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setMode('view')} />
-          <button type="submit" className="btn btn--primary" disabled={groupDraft.trim() === ''}>{t('card.createAndMove')}</button>
-          <button type="button" className="btn btn--outline" onClick={() => setMode('view')}>{t('common.cancel')}</button>
-        </form>
-      )}
       {mode === 'confirmRetire' && (
         <div className="banner">
           <p>{t('card.confirmRetire', { id: strip.shortId })}</p>
