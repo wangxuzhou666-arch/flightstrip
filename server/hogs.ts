@@ -404,20 +404,17 @@ function refresh(): Promise<void> {
 export interface HogReading {
   hogs: Hog[]
   sessionMemory: Map<string, number>
-  /** One process's memory in that sample, counted as above; undefined for a process not running then */
-  memoryOf: (pid: number) => number | undefined
 }
 
 /** The latest ranking; when it is stale a new sample starts in the background and this call returns the old one.
  *  null before the first sample. names: sessionId → the name on its card; null keeps the previous ones (this round
  *  couldn't list the sessions) */
 export function readHogs(names: Map<string, string> | null, now = Date.now()): HogReading | null {
-  if (config.demo) return { hogs: demoHogs(now, serverT), sessionMemory: new Map(), memoryOf: () => undefined }
+  if (config.demo) return { hogs: demoHogs(now, serverT), sessionMemory: new Map() }
   if (names !== null) sessionNames = names
   if (latest === null || now - latest.at >= SAMPLE_MS) void refresh()
   if (latest === null) return null
-  const { table } = latest
-  return { hogs: listed(latest.groups), sessionMemory: latest.sessionMemory, memoryOf: (pid) => table.get(pid)?.memoryBytes }
+  return { hogs: listed(latest.groups), sessionMemory: latest.sessionMemory }
 }
 
 /** A fresh sample, for the alert: the ranking, biggest first */

@@ -1,10 +1,11 @@
 // Dashboard data shapes shared by server and client. The server only fills allowlisted fields here; auth tokens never come in.
+import type { Category } from './categories.ts'
 import type { Lang } from './i18n/index.ts'
 
 /** State of a strip; decides the left-edge color and the timeline color */
 export type StateKind = 'needs' | 'working' | 'done' | 'failed' | 'idle'
 
-/** Which bay a strip sits in: needs = needs you (including failures and failed experiments nobody has picked up),
+/** Which bay a strip sits in: needs = needs you (including failures and failed background jobs nobody has picked up),
  *  working = in progress (including sessions whose chat stopped but whose background jobs still run),
  *  done = just finished (activity within 3 hours), idle = idle */
 export type Bay = 'needs' | 'working' | 'done' | 'idle'
@@ -44,47 +45,14 @@ export interface WorktreeRef {
   exists: boolean
 }
 
-/** Background job: a command a session ran with run_in_background */
-export type JobStatus = 'running' | 'completed' | 'failed' | 'stopped'
-
-export interface BackgroundJob {
-  id: string
-  /** Plain-language name written by Haiku; the raw description until that is ready */
+/** The background job a session's state rests on once its chat has stopped: still running, or failed with nobody having
+ *  picked it up */
+export interface BackgroundRef {
+  /** Plain-language name written by Haiku; the session's own description until that is ready */
   name: string
-  /** The description the session wrote, usually in English */
-  description: string
-  command: string
-  status: JobStatus
-  startedAt: number
-  endedAt: number | null
-  /** Last line of the output; only read for jobs that are still running */
-  tail: string | null
-  /** How far it has got, read from the progress marks in its output; only for jobs that are still running */
-  progress: JobProgress | null
-  /** When the output last grew; null for a job that has printed nothing yet (it may write to its own log instead),
-   *  and for jobs that ended */
-  lastOutputAt: number | null
-  /** What the job's processes use right now; only for running jobs, null when they can't be found (no lsof or ps) */
-  usage: JobUsage | null
-}
-
-export interface JobUsage {
-  /** Summed over the job's processes, as top and Activity Monitor count it: 100 = one core flat out */
-  cpuPercent: number
-  /** Resident memory of those processes, bytes */
-  memoryBytes: number
-  processes: number
-}
-
-export interface JobProgress {
-  /** 0–1 */
-  fraction: number
-  /** The mark as the reader should see it: "3/8", "45%", "epoch 4/20" */
-  mark: string
-  /** The rest of that line, usually the step name; null when the line is only the mark */
-  label: string | null
-  /** The mark is on the last line of the output, so that line needn't be shown again */
-  lineIsTail: boolean
+  status: 'running' | 'failed'
+  /** When it started (running) or ended (failed) */
+  at: number
 }
 
 /** A local page the session opened */
@@ -142,13 +110,13 @@ export interface AgentStrip {
   segments: Segment[]
   events: TimelineEvent[]
   subagents: SubagentRow[]
-  /** Running background jobs and ones that ended within 24 hours, newest first */
-  jobs: BackgroundJob[]
+  /** null while the chat itself explains the state */
+  background: BackgroundRef | null
   /** Local pages opened, most recent first */
   pages: PageRef[]
   pr: PrRef | null
-  /** The group you put it in; null = ungrouped */
-  groupId: string | null
+  /** The group Sonnet sorted it into; null = not sorted yet (or never, when briefs are off) */
+  category: Category | null
   /** Tokens in the current context: input of the latest main-conversation reply (including cache reads and writes)
    *  plus its output, as VS Code counts it; right after a compaction, the post-compaction size; null = unreadable */
   contextTokens: number | null
@@ -220,12 +188,6 @@ export interface UsageReading {
   fiveHour: UsageWindow
 }
 
-/** A group you created, listed in the order you arranged them */
-export interface SessionGroup {
-  id: string
-  name: string
-}
-
 export interface Snapshot {
   takenAt: number
   /** The language of the whole page: the client renders its own text in it, and the server wrote the text in the snapshot in it */
@@ -233,21 +195,20 @@ export interface Snapshot {
   windowMs: number
   strips: AgentStrip[]
   retired: RetiredRow[]
-  groups: SessionGroup[]
-  /** Position of "ungrouped" among the groups (0 = top); it can be dragged too */
-  ungroupedAt: number
   usage: UsageReading | null
   machine: MachineReading | null
   /** The memory ranking, biggest first; null before the first sample */
   hogs: Hog[] | null
-  /** Memory is tight, so the dashboard holds its own Haiku calls: todos and progress on the cards pause */
+  /** Memory is tight, so the dashboard holds its own model calls: todos, progress and grouping pause */
   briefsHeld: boolean
   /** Haiku is stopped for another reason (switched off by the cost guard, the hourly cap reached): the reason, for
    *  people; null while it writes as usual */
   briefsPaused: string | null
+  /** Why sorting new sessions into groups is stopped, for people; null while it runs as usual */
+  groupingPaused: string | null
   error: string | null
-  /** False when FLIGHTSTRIP_BRIEFS=off: todos then come only from the session and progress stays empty,
-   *  so the UI must not show a "still extracting" state */
+  /** False when FLIGHTSTRIP_BRIEFS=off: todos then come only from the session, progress stays empty and nothing is
+   *  grouped, so the UI must not show a "still extracting" or "not sorted yet" state */
   briefsEnabled: boolean
   /** Token count at which the context meter reads "full" (FLIGHTSTRIP_CONTEXT_LINE); the client derives the warning threshold from it */
   contextLine: number

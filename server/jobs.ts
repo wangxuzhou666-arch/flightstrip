@@ -1,7 +1,8 @@
-// Background jobs and local pages: turns raw transcript records into what the strip shows.
+// Background jobs and local pages: from the raw transcript records, tells what state a job is in and whether a page is
+// still up. Jobs only decide the session's state and the line on its tile; the board doesn't list them.
 // Still running = no completion notice received, the output file still exists, and its last line isn't an exit code.
 // Measured 2026-11-07: Claude Code deletes the output file after a task ends; a task killed when its session restarted
-// gets no notice and its output file is gone too, so those are not shown at all.
+// gets no notice and its output file is gone too, so those are not counted at all.
 // Measured 2026-11-08: the output file stays after the task ends, with [exited with code N] as its last line; a task
 // stopped with TaskStop gets no notice and its last line is [killed]. When the notice was missed or never came, that
 // line is the fallback for telling the job ended.
@@ -13,14 +14,12 @@ import { execFile } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
 import { open, realpath } from 'node:fs/promises'
 import { connect } from 'node:net'
-import { progressIn } from '../shared/jobProgress.ts'
-import type { BackgroundJob, JobProgress, JobStatus, PageRef } from '../shared/types.ts'
-import type { RawJob } from './transcript.ts'
+import type { PageRef } from '../shared/types.ts'
+import type { JobStatus, RawJob } from './transcript.ts'
 
-// The end of the output that is read on each refresh: the last line, plus enough before it to find the newest
-// progress mark (a step header followed by a page of logs). Only running jobs are read, a few at a time
-const TAIL_BYTES = 64 * 1024
-const TAIL_LIMIT = 160
+// The end of the output that is read on each refresh: only to see whether the last line is an exit line, so enough to
+// hold one. Only jobs that haven't ended are read
+const TAIL_BYTES = 4 * 1024
 const PAGE_LIMIT = 6
 const PROBE_TIMEOUT_MS = 300
 const PROBE_CACHE_MS = 5_000
@@ -70,13 +69,10 @@ function writtenFiles(paths: string[]): Promise<Set<string> | 'missing' | 'faile
 
 interface OutputRead {
   line: string | null
-  progress: JobProgress | null
   modifiedAt: number
-  size: number
 }
 
-/** The last non-empty line of the output file, the newest progress mark near its end, and when the file last changed;
- *  null if it can't be read */
+/** The last non-empty line of the output file and when the file last changed; null if it can't be read */
 async function tailOf(path: string): Promise<OutputRead | null> {
   let handle
   try {
@@ -91,20 +87,26 @@ async function tailOf(path: string): Promise<OutputRead | null> {
     await handle.read(buffer, 0, length, size - length)
     // A \r rewrites the line in place (progress bars do this), so only what comes after the last one is on screen
     const lines = buffer.toString('utf8').replace(ANSI, '').split(/\r?\n|\r/).map((line) => line.trim()).filter(Boolean)
-    return { line: lines.at(-1) ?? null, progress: progressIn(lines), modifiedAt: mtimeMs, size }
+    return { line: lines.at(-1) ?? null, modifiedAt: mtimeMs }
   } finally {
     await handle.close()
   }
 }
 
-function clip(line: string | null): string | null {
-  if (line === null) return null
-  return line.length > TAIL_LIMIT ? `${line.slice(0, TAIL_LIMIT)}…` : line
+/** What state a background job is in */
+export interface Job {
+  id: string
+  /** The description the session wrote, usually in English */
+  description: string
+  status: JobStatus | 'running'
+  startedAt: number
+  endedAt: number | null
 }
 
-export async function jobsOf(raw: Record<string, RawJob>, nameOf: (description: string) => string): Promise<BackgroundJob[]> {
+/** The running jobs and the ones that ended lately, newest first */
+export async function jobsOf(raw: Record<string, RawJob>): Promise<Job[]> {
   const now = Date.now()
-  const shown: Shown[] = []
+  const known: RawJob[] = []
   const toConfirm: RawJob[] = []
   for (const job of Object.values(raw)) {
     if (job.endedFromOutput === true && job.endedAt !== null && changedSince(job.outputPath, job.endedAt)) {
@@ -115,11 +117,11 @@ export async function jobsOf(raw: Record<string, RawJob>, nameOf: (description: 
       job.endedFromOutput = false
     }
     if (job.status !== null) {
-      shown.push(ended(job))
+      known.push(job)
       continue
     }
     if (job.outputPath === null || !existsSync(job.outputPath)) {
-      // No notice received and the output file is gone too: killed by a restart, state unclear, so not shown. Once it
+      // No notice received and the output file is gone too: killed by a restart, state unclear, so not counted. Once it
       // has stayed that way for a while it is dropped, so such jobs don't pile up and get checked on every pass
       if (now - job.startedAt > GONE_AFTER_MS) delete raw[job.id]
       continue
@@ -127,24 +129,11 @@ export async function jobsOf(raw: Record<string, RawJob>, nameOf: (description: 
     const read = await tailOf(job.outputPath)
     if (read === null) continue
     if (endHint(read, now) !== null) toConfirm.push(job)
-    else shown.push(running(job, read))
+    else known.push(job)
   }
-  if (toConfirm.length > 0) shown.push(...(await confirmEnded(toConfirm, now)))
-  return shown
-    .map(({ job, tail, progress, lastOutputAt }) => ({
-      id: job.id,
-      name: nameOf(job.description),
-      description: job.description,
-      command: job.command,
-      status: job.status ?? 'running',
-      startedAt: job.startedAt,
-      endedAt: job.endedAt,
-      tail,
-      progress,
-      lastOutputAt,
-      // Filled in by collect.ts from one sample across all sessions
-      usage: null,
-    }))
+  if (toConfirm.length > 0) known.push(...(await confirmEnded(toConfirm, now)))
+  return known
+    .map(({ id, description, status, startedAt, endedAt }) => ({ id, description, status: status ?? 'running' as const, startedAt, endedAt }))
     .sort((a, b) => b.startedAt - a.startedAt)
 }
 
@@ -158,24 +147,6 @@ function changedSince(path: string | null, at: number): boolean {
   }
 }
 
-interface Shown {
-  job: RawJob
-  tail: string | null
-  progress: JobProgress | null
-  lastOutputAt: number | null
-}
-
-const ended = (job: RawJob): Shown => ({ job, tail: null, progress: null, lastOutputAt: null })
-
-/** A running job as the strip shows it. A mark that later output pushed out of the part read stays on the record, so
- *  the bar doesn't vanish halfway through a long step. An empty output file says nothing about when the job last did
- *  something (it may write to its own log), so it gets no output time */
-function running(job: RawJob, read: OutputRead): Shown {
-  if (read.progress !== null) job.progress = read.progress
-  const progress = read.progress ?? (job.progress === undefined ? null : { ...job.progress, lineIsTail: false })
-  return { job, tail: clip(read.line), progress, lastOutputAt: read.size > 0 ? read.modifiedAt : null }
-}
-
 /** Signs that a job may have ended: an exit line as the last line (which gives the status), or output quiet for a while
  *  (no record of how it ended, so: stopped). null when neither */
 function endHint(read: OutputRead, now: number): JobStatus | null {
@@ -187,17 +158,17 @@ function endHint(read: OutputRead, now: number): JobStatus | null {
 /** Jobs showing a sign of having ended. No process writing the output: the job ended, and that is written back to the
  *  raw record (the file isn't read again, a long-ended job is cleared on time, and a later official notice or a later
  *  write to the file can still correct it). A process still writing it: the job is running. lsof failed this time: no
- *  conclusion yet, so it still shows as running and the next pass checks again. No lsof on this machine: only the exit
- *  line can be trusted, so a job whose last line happens to be one and that then stays silent shows as ended until it
- *  writes again, and a job that merely went quiet keeps showing as running */
-async function confirmEnded(jobs: RawJob[], now: number): Promise<Shown[]> {
+ *  conclusion yet, so it still counts as running and the next pass checks again. No lsof on this machine: only the exit
+ *  line can be trusted, so a job whose last line happens to be one and that then stays silent counts as ended until it
+ *  writes again, and a job that merely went quiet keeps counting as running */
+async function confirmEnded(jobs: RawJob[], now: number): Promise<RawJob[]> {
   const paths = jobs.map((job) => job.outputPath as string)
   const real = await Promise.all(paths.map((path) => realpath(path).catch(() => path)))
   // Expired entries are removed: once a job ends with a notice its file isn't checked again, so they would pile up
   for (const [path, until] of heldUntil) if (now >= until) heldUntil.delete(path)
   const toProbe = real.filter((path) => !heldUntil.has(path))
   const written = toProbe.length === 0 ? new Set<string>() : await writtenFiles(toProbe)
-  const shown: Shown[] = []
+  const confirmed: RawJob[] = []
   for (const [i, job] of jobs.entries()) {
     // Something may have been written, or the command may have just exited, while lsof ran: read again
     const read = await tailOf(paths[i])
@@ -207,16 +178,14 @@ async function confirmEnded(jobs: RawJob[], now: number): Promise<Shown[]> {
     const writing = written instanceof Set && written.has(real[i])
     if (writing) heldUntil.set(real[i], now + (exitLine ? HELD_RECHECK_MS : QUIET_RECHECK_MS))
     const unsure = written === 'failed' || (written === 'missing' && !exitLine)
-    if (status === null || writing || heldUntil.has(real[i]) || unsure) {
-      shown.push(running(job, read))
-      continue
+    if (status !== null && !writing && !heldUntil.has(real[i]) && !unsure) {
+      job.status = status
+      job.endedAt = read.modifiedAt
+      job.endedFromOutput = true
     }
-    job.status = status
-    job.endedAt = read.modifiedAt
-    job.endedFromOutput = true
-    shown.push(ended(job))
+    confirmed.push(job)
   }
-  return shown
+  return confirmed
 }
 
 // port → result and time of the last probe. Probing on every snapshot is too frequent, so a result is reused for 5 seconds

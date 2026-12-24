@@ -1,6 +1,6 @@
 # Contributing
 
-flightstrip is small on purpose: about 6,000 lines of TypeScript, React and Node, with no runtime dependencies. You can read the part you want to change in one sitting. Fork it, make the board look the way you think, and send the good parts back.
+flightstrip is small on purpose: about 8,000 lines of TypeScript, React and Node, with no runtime dependencies. You can read the part you want to change in one sitting. Fork it, make the board look the way you think, and send the good parts back.
 
 ## Run it with hot reload
 
@@ -19,8 +19,8 @@ Open `http://127.0.0.1:5317`. Edits to the client reload in the browser, and edi
 | --- | --- |
 | Colors, light and dark | `client/src/styles.css`: every color is a variable on `:root`, with dark values below it |
 | One tile (stage, progress, to-dos, context, memory) and the details panel it opens | `client/src/SessionCard.tsx` |
-| The overview: groups, dragging, the tiles grid | `client/src/Groups.tsx` |
-| The page: top bar, the band of readings, the rail, the Background jobs tab | `client/src/Board.tsx` |
+| The groups and the tiles grid | `client/src/Groups.tsx` |
+| The page: top bar, the band of readings, the rail | `client/src/Board.tsx` |
 | The machine and weekly-limit readings | `client/src/Machine.tsx`, `client/src/Usage.tsx` |
 | The memory ranking in the rail | `client/src/Hogs.tsx` (display), `server/hogs.ts` (sampling, pause and end), `server/alerts.ts` (the notification) |
 | Any text on the board | `shared/i18n/en.ts` and `shared/i18n/zh.ts` |
@@ -28,6 +28,8 @@ Open `http://127.0.0.1:5317`. Edits to the client reload in the browser, and edi
 | What gets read from a transcript | `server/transcript.ts` |
 | How the snapshot is put together | `server/collect.ts` |
 | The Haiku goal and progress lines | `server/brief.ts` |
+| The five groups, and how a session is sorted into one | `shared/categories.ts`, `server/categories.ts` |
+| How models are called, with the hourly and cost limits | `server/model.ts` |
 
 ## Common changes
 
@@ -47,6 +49,6 @@ npm run typecheck && npm test
 
 - For a visible change, attach a screenshot in light and dark mode, and one at phone width (about 390px).
 - Use the sample sessions in `shared/demo.ts` for screenshots, fixtures and tests. Never commit real transcripts, session ids or paths from your machine.
-- For a bigger change, such as a new tab, a new data source or a new dependency, open an issue first so we can agree on the shape before you build it.
+- For a bigger change, such as a new page, a new data source or a new dependency, open an issue first so we can agree on the shape before you build it.
 
 Bug reports are just as welcome. flightstrip reads files Claude Code writes for itself, so when an update changes them, an issue with your Claude Code version and what looks wrong is the fastest way to get it fixed.

@@ -82,10 +82,6 @@ button, input, select { font-stretch: inherit; }
 .brand { display: flex; align-items: center; gap: 8px; font-size: 16px; line-height: 24px; font-weight: 600; }
 .brand svg { color: var(--label); flex: none; }
 .brand-accent { fill: var(--brand); }
-.tabs { display: flex; gap: 4px; }
-.tab { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 6px; color: var(--label-3); white-space: nowrap; }
-.tab:hover { color: var(--label); }
-.tab[aria-current='page'] { background: var(--module); color: var(--label); font-weight: 600; }
 .count { color: var(--label-3); font-size: 13px; font-weight: 400; }
 .status { margin-left: auto; color: var(--label-3); font-size: 12px; }
 .status b { color: var(--label-2); font-size: 14px; font-weight: 500; }
@@ -143,22 +139,24 @@ button, input, select { font-stretch: inherit; }
 .week-five[data-level='warn'] b { color: var(--warn); }
 .week-five[data-level='high'] b { color: var(--err); }
 
-/* ---------- body: grouped tiles on the left, the memory ranking and running jobs in the rail ---------- */
+/* ---------- body: grouped tiles on the left, the memory ranking in the rail ---------- */
 .body { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 12px; align-items: start; margin-top: 12px; }
-.main { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.main { display: flex; flex-direction: column; gap: 20px; min-width: 0; container-type: inline-size; }
 .rail { display: flex; flex-direction: column; gap: 12px; margin-top: 6px; min-width: 0; }
 .section { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .section-title { display: flex; align-items: baseline; gap: 8px; font-size: 14px; font-weight: 600; }
 .section-action { margin-left: auto; font-size: 12px; font-weight: 400; }
-.body--single { display: block; }
-.text-link { align-self: flex-start; padding: 0; border: 0; background: none; color: var(--brand); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
-.text-link:hover { text-decoration: underline; }
 .retired-toggle { align-self: flex-start; }
 
-/* ---------- your groups: sticky headers; drag the handle up or down to reorder ---------- */
-.groups { display: flex; flex-direction: column; gap: 8px; }
-.group { position: relative; display: flex; flex-direction: column; min-width: 0; }
-.group-head { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 8px; min-height: 38px; background: var(--bg); }
+/* ---------- the five groups: sticky headers. A group takes as many columns as it has tiles, so small ones share a row; the columns
+   follow the width of .main, not of the window, because the rail comes and goes ---------- */
+.groups { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px 12px; }
+/* Groups side by side are equally tall, and their tiles fill them */
+.group { display: flex; flex-direction: column; min-width: 0; }
+.group-body { flex: 1; }
+.group-body[hidden] { display: none; }
+.group-body .tiles { height: 100%; }
+.group-head { position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; min-height: 38px; background: var(--bg); }
 .group-toggle { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; padding: 8px 0; border: 0;
   background: none; color: var(--label); font: inherit; text-align: left; cursor: pointer; }
 .group-toggle .caret { align-self: center; margin-right: -4px; color: var(--label-3); transition: transform 0.15s; }
@@ -167,28 +165,24 @@ button, input, select { font-stretch: inherit; }
 .group-name { font-size: 14px; line-height: 22px; font-weight: 600; }
 .group-sum { display: inline-flex; flex-wrap: wrap; gap: 0 10px; color: var(--label-3); font-size: 12px; }
 .group-sum [data-tone='warn'] { color: var(--warn); font-weight: 500; }
-.group-tools { display: inline-flex; gap: 2px; margin-left: auto; opacity: 0; }
-.group-head:hover .group-tools, .group-tools:focus-within { opacity: 1; }
-/* The handle sits in the left page margin so the group name still lines up with the tiles; on narrow screens it moves back into the header */
-.group-grip { position: absolute; left: -22px; top: 50%; display: inline-flex; align-items: center; justify-content: center;
-  width: 20px; height: 28px; margin-top: -14px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--line-strong);
-  cursor: grab; touch-action: none; }
-.group-head:hover .group-grip, .group-grip:focus-visible { color: var(--label-2); }
-.group-grip:hover { background: var(--hover); }
-.group-grip:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
-/* While dragging: groups making room slide one place, the dragged one lifts and follows the pointer (no transition on release, so it doesn't jump twice) */
-.groups[data-dragging] { cursor: grabbing; user-select: none; }
-.groups[data-dragging] .group { transition: transform 0.16s cubic-bezier(0.2, 0.7, 0.2, 1); }
-.groups[data-dragging] .group-grip { cursor: grabbing; }
-.groups .group[data-lifted] { z-index: 5; transition: none; }
-.group[data-lifted] .group-head { padding: 0 10px; margin: 0 -10px; border-radius: 8px; background: var(--panel); box-shadow: 0 0 0 1px var(--line), 0 8px 24px var(--shadow); }
-.group[data-lifted] .group-grip { color: var(--label); }
-.group-head .rename { flex: 1 1 auto; padding: 4px 0; }
-.group-body { display: flex; flex-direction: column; }
-.group-body[hidden] { display: none; }
-.group-hint { padding: 4px 0 8px; }
-.new-group { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 8px; }
-.new-group .rename { width: min(100%, 30rem); }
+.group-hint { color: var(--label-3); font-size: 12px; }
+@container (min-width: 612px) {
+  .groups { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .group:not([data-span='1']) { grid-column: span 2; }
+  .group:not([data-span='1']) .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (min-width: 924px) {
+  .groups { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .group:is([data-span='3'], [data-span='4']) { grid-column: span 3; }
+  .group:is([data-span='3'], [data-span='4']) .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (min-width: 1236px) {
+  .groups { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .group[data-span='4'] { grid-column: span 4; }
+  .group[data-span='4'] .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+/* A collapsed group stays where it is, one column wide: across the whole row it would push its neighbours down and make the page longer */
+.groups .group[data-collapsed] { grid-column: span 1; }
 
 /* ---------- buttons and tags ---------- */
 .btn { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border: 0; border-radius: 6px; background: none;
@@ -231,8 +225,8 @@ button, input, select { font-stretch: inherit; }
 .spinner circle:last-child { stroke-dasharray: 18 150; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* ---------- session tile: stage, name, one line of progress, one job or next to-do, three figures ---------- */
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; margin: 0; padding: 0 0 4px; list-style: none; }
+/* ---------- session tile: stage, name, one line of progress, the next to-do, three figures ---------- */
+.tiles { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 0; padding: 0 0 4px; list-style: none; }
 .tile { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 168px; padding: 11px 16px 12px; border: 1px solid transparent;
   border-radius: 8px; background: var(--panel); scroll-margin-top: 48px; }
 .tile:hover { border-color: var(--line-strong); }
@@ -291,35 +285,6 @@ button, input, select { font-stretch: inherit; }
 .hog[data-paused] .hog-title, .hog[data-paused] .hog-mem { color: var(--label-3); }
 .hogs-more { margin-top: 6px; }
 
-/* ---------- rail: running background jobs ---------- */
-.running { margin: 0; padding: 0; list-style: none; }
-.running li { display: flex; flex-direction: column; gap: 2px; padding: 7px 0; border-top: 1px solid var(--soft); }
-.running .tile-line { margin-top: 0; }
-.running-by { padding-left: 20px; color: var(--label-3); font-size: 12px; }
-.running .job-progress, .running .job-signals { padding-left: 20px; }
-.running-empty { color: var(--label-3); font-size: 12px; }
-
-/* ---------- job lines: name, time, progress, stall note, usage ---------- */
-.jobs { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 0; padding: 0; list-style: none; }
-.job { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
-.job-name { display: inline-flex; align-items: center; gap: 6px; color: var(--brand); font-weight: 500; }
-.job-name > span { color: var(--label); }
-.job--failed .job-name { color: var(--err); }
-.job-time { color: var(--label-3); font-size: 12px; }
-.job-signals { display: flex; flex-basis: 100%; flex-wrap: wrap; gap: 2px 12px; padding-left: 20px; font-size: 12px; }
-/* Running but silent for minutes: amber, like every other "take a look" on the board */
-.job-stall { color: var(--warn); }
-/* Silent but still using the CPU: most likely a long step, so noted without the amber */
-.job-stall[data-busy] { color: var(--label-3); }
-.job-usage { display: inline-flex; gap: 8px; color: var(--label-3); }
-.job-progress { display: flex; flex-basis: 100%; align-items: center; gap: 8px; min-width: 0; padding-left: 20px; font-size: 12px; }
-.job-track { position: relative; flex: none; width: 96px; height: 4px; overflow: hidden; border-radius: 2px; background: color-mix(in srgb, var(--brand) 20%, transparent); }
-.job-fill { position: absolute; inset: 0 auto 0 0; border-radius: 2px; background: var(--brand); transition: width 0.4s ease; }
-.job-mark { flex: none; color: var(--label-2); font-weight: 500; }
-.job-step { min-width: 0; overflow: hidden; color: var(--label-3); font-family: var(--mono); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-.job-tail { display: block; flex-basis: 100%; overflow: hidden; padding-left: 20px; color: var(--label-3); font-family: var(--mono); font-size: 11px;
-  text-overflow: ellipsis; white-space: nowrap; }
-
 /* ---------- session details: slide in from the right without covering the tiles; the full to-do list lives only here ---------- */
 .drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 20; display: flex; flex-direction: column; gap: 18px; width: min(500px, 100vw);
   padding: 18px 24px 32px; overflow-y: auto; background: var(--panel); border-left: 1px solid var(--line); box-shadow: -16px 0 40px var(--shadow);
@@ -337,16 +302,6 @@ button, input, select { font-stretch: inherit; }
 .drawer h4 small { font-size: 12px; font-weight: 400; }
 .drawer h5 { margin: 12px 0 4px; color: var(--label-3); font-size: 12px; font-weight: 500; }
 .drawer h5:first-child { margin-top: 0; }
-/* Group picker: shows the current group; a transparent native select on top opens the dropdown */
-.group-pick { position: relative; display: inline-flex; align-items: center; gap: 5px; max-width: 10rem; height: 26px; padding: 0 8px;
-  border-radius: 6px; color: var(--label-3); font-size: 12px; }
-.group-pick:hover { background: var(--hover); color: var(--label); }
-.group-pick:has(select:focus-visible) { outline: 2px solid var(--brand); outline-offset: 1px; }
-.group-pick svg { flex: none; }
-.group-pick svg path { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; }
-.group-pick-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.group-pick select { position: absolute; inset: 0; width: 100%; opacity: 0; font-size: 14px; cursor: pointer; }
-.group-pick select:disabled { cursor: default; }
 
 .todos { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .todo { display: flex; gap: 8px; color: var(--label-2); }
@@ -377,31 +332,25 @@ button, input, select { font-stretch: inherit; }
 .event-text { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere; }
 .subagents small { color: var(--brand); }
 
-/* ---------- past 3 hours: folded by default; unfolded, every row is labelled with its name and times ---------- */
+/* ---------- past 3 hours: folded by default ---------- */
 .timeline { margin-top: 4px; }
 .timeline summary { width: fit-content; color: var(--label-3); font-size: 12px; cursor: pointer; }
 .timeline summary:hover { color: var(--label); }
 .timeline-body { display: flex; flex-direction: column; gap: 5px; padding: 10px 0 2px; }
-.timeline-axis { position: relative; height: 14px; margin-left: 10rem; color: var(--caption); font-size: 10px; line-height: 14px; }
+.timeline-axis { position: relative; height: 14px; color: var(--caption); font-size: 10px; line-height: 14px; }
 .timeline-axis span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
 .timeline-axis .timeline-now { right: 0; transform: none; }
-.timeline-lane { display: grid; grid-template-columns: 9.5rem minmax(0, 1fr); gap: 8px; align-items: center; }
-.timeline-label { overflow: hidden; color: var(--label-3); font-size: 11px; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
-.timeline-track { position: relative; height: 8px; border-radius: 4px; background: var(--module); }
+.timeline-track { position: relative; display: block; height: 8px; border-radius: 4px; background: var(--module); }
 .timeline-bar { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: 2px; }
 .timeline-bar--working { background: var(--brand); }
 .timeline-bar--needs { background: var(--warn); }
 .timeline-bar--failed { background: var(--err); }
 .timeline-bar--done { background: var(--ok); }
-.timeline-bar--job-running { background: color-mix(in srgb, var(--brand) 55%, transparent); }
-.timeline-bar--job-completed { background: color-mix(in srgb, var(--ok) 55%, transparent); }
-.timeline-bar--job-failed { background: var(--err); }
-.timeline-bar--job-stopped { background: var(--quiet); }
-.timeline-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 4px 0 0 10rem; color: var(--caption); font-size: 11px; }
+.timeline-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 4px 0 0; color: var(--caption); font-size: 11px; }
 .timeline-legend span { display: inline-flex; align-items: center; gap: 5px; }
 .swatch { position: static; display: inline-block; width: 12px; height: 6px; border-radius: 2px; }
 
-/* ---------- list rows (background jobs, retired): stage | body | actions ---------- */
+/* ---------- list rows (retired sessions): stage | body | actions ---------- */
 .rows { list-style: none; margin: 0; padding: 0; }
 .row { position: relative; display: grid; grid-template-columns: 120px minmax(0, 1fr) auto; gap: 4px 14px; padding: 12px 0;
   border-bottom: 0.5px solid var(--line); }
@@ -418,18 +367,14 @@ button, input, select { font-stretch: inherit; }
 .row-meta--clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .link-btn { width: fit-content; max-width: 100%; padding: 0; border: 0; background: none; color: var(--label); font: inherit; text-align: left; cursor: pointer; }
 .link-btn:hover { color: var(--brand); text-decoration: underline; }
-.row-body .job-tail, .row-body .job-progress, .row-body .job-signals { padding-left: 0; }
-.row-more summary { width: fit-content; color: var(--caption); font-size: 11px; cursor: pointer; }
-.row-more code { display: block; margin-top: 4px; padding: 8px 10px; border-radius: 8px; background: var(--module); white-space: pre-wrap; }
 .row-side { align-self: center; }
 
 /* The slide when a tile changes group: the only motion the page plays by itself */
 ::view-transition-group(*) { animation-duration: 420ms; animation-timing-function: cubic-bezier(0.2, 0.7, 0.2, 1); }
 @media (prefers-reduced-motion: reduce) {
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none; }
-  .groups[data-dragging] .group { transition: none; }
   .spinner g, .drawer { animation: none; }
-  .meter i, .job-fill { transition: none; }
+  .meter i { transition: none; }
 }
 
 @media (max-width: 1180px) {
@@ -439,22 +384,21 @@ button, input, select { font-stretch: inherit; }
 }
 @media (max-width: 760px) {
   .page { padding: 0 16px 32px; }
+  /* The language toggle stays beside the name; the status line gets a row of its own */
+  .top { padding: 10px 0; }
+  .lang-toggle { margin-left: auto; }
+  .status { order: 1; flex-basis: 100%; margin-left: 0; }
   .band { grid-template-columns: minmax(0, 1fr); }
   .readings { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .count-cell { padding-left: 10px; }
   .count-cell b { font-size: 26px; }
-  .tiles { grid-template-columns: minmax(0, 1fr); }
-  .group-grip { position: static; margin: 0 -4px 0 -6px; }
-  .group-tools { opacity: 1; }
   .row { grid-template-columns: minmax(0, 1fr); }
   .row-stage { border-right: 0; padding-right: 0; }
-  .timeline-axis, .timeline-legend { margin-left: 5.5rem; }
-  .timeline-lane { grid-template-columns: 5rem minmax(0, 1fr); }
   .row[data-attn]::before { left: -8px; }
 }
 
 /* ---------- flightstrip only ---------- */
-/* Language toggle: two quiet text buttons at the right end of the top bar; the active one is marked like the active tab */
+/* Language toggle: two quiet text buttons at the right end of the top bar */
 .lang-toggle { display: inline-flex; align-items: center; gap: 2px; }
 .lang-btn { padding: 4px 8px; border: 0; border-radius: 6px; background: none; color: var(--label-3); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
 .lang-btn:hover { color: var(--label); }

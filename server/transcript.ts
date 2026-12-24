@@ -6,7 +6,7 @@ import { createReadStream, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { MessageKey, Translate } from '../shared/i18n/index.ts'
-import type { JobProgress, JobStatus, SubagentRow } from '../shared/types.ts'
+import type { SubagentRow } from '../shared/types.ts'
 import { parseJsonLine } from './agents.ts'
 import { config } from './config.ts'
 
@@ -50,14 +50,16 @@ export interface TranscriptDigest {
 }
 
 /** A Bash command sent that has no result yet; background = whether it was sent with run_in_background */
-type Launch = Pick<RawJob, 'description' | 'command' | 'startedAt'> & { background: boolean }
+type Launch = Pick<RawJob, 'description' | 'startedAt'> & { background: boolean }
+
+/** How a background job ended */
+export type JobStatus = 'completed' | 'failed' | 'stopped'
 
 /** A Bash command running in the background: sent with run_in_background, or a foreground command moved there after
  *  it timed out. status null = no completion notice received yet */
 export interface RawJob {
   id: string
   description: string
-  command: string
   startedAt: number
   /** Output file path Claude Code returned to the session. As of 2026-11-07 it was deleted after the task ended; since
    *  2026-11-08 it stays, and its last line is [exited with code N] */
@@ -66,8 +68,6 @@ export interface RawJob {
   endedAt: number | null
   /** The ending was read off the output file's last line: an official notice that arrives later may correct it */
   endedFromOutput?: boolean
-  /** The newest progress mark seen in the output, kept for when later output pushes it out of the part that is read */
-  progress?: JobProgress
 }
 
 // .claude/worktrees/<name> (created by Claude Code) counts as a worktree. The name only accepts [A-Za-z0-9._-];
@@ -193,22 +193,35 @@ function blocksOf(row: Record<string, unknown>): ContentBlock[] {
   return []
 }
 
-/** User entries mix in hook output, system reminders and command tags; keep only what a human typed */
-function humanText(row: Record<string, unknown>): string | null {
-  // Measured 2026-11-07: what you type carries turnOrigin = human; messages from other sessions and continuation
-  // prompts carry isMeta, compaction summaries carry isCompactSummary / isVisibleInTranscriptOnly. Older transcripts
-  // have no turnOrigin and fall back to the text checks below
-  if (typeof row.turnOrigin === 'string' && row.turnOrigin !== 'human') return null
+// Pasted text comes wrapped in these tags. Measured 2026-12-24: in more than one session in ten the first message is
+// nothing but a paste (a handoff, an email), and without the tags it is simply what you sent
+const PASTED_TAG = /<\/?pasted_content\b[^>]*>/g
+
+/** User entries mix in hook output, system reminders and command tags; keep only what was said */
+function spokenText(row: Record<string, unknown>): string | null {
   if (row.isMeta === true || row.isCompactSummary === true || row.isVisibleInTranscriptOnly === true || row.promptSource === 'system') {
     return null
   }
   for (const block of blocksOf(row)) {
     if (block.type !== 'text' || !block.text) continue
-    const text = block.text.trim()
-    if (text.startsWith('<') || text.startsWith('[Request interrupted')) continue
+    const text = block.text.replace(PASTED_TAG, '').trim()
+    if (text === '' || text.startsWith('<') || text.startsWith('[Request interrupted')) continue
     return text
   }
   return null
+}
+
+/** What you typed. Measured 2026-11-07: it carries turnOrigin = human; messages from other sessions and continuation
+ *  prompts carry isMeta, compaction summaries carry isCompactSummary / isVisibleInTranscriptOnly. Older transcripts
+ *  have no turnOrigin and go by the text checks above */
+function humanText(row: Record<string, unknown>): string | null {
+  return typeof row.turnOrigin === 'string' && row.turnOrigin !== 'human' ? null : spokenText(row)
+}
+
+/** Part of the opening: what you said, or the instructions a scheduled task gave `claude -p` (turnOrigin = sdk,
+ *  measured 2026-12-24) */
+function openingText(row: Record<string, unknown>): string | null {
+  return row.turnOrigin === 'sdk' ? spokenText(row) : humanText(row)
 }
 
 // Tools that, while pending without a tool_result, mean the session is waiting for you
@@ -351,7 +364,7 @@ async function scanOpeningPrompts(path: string, end: number): Promise<string[]> 
       if (!line.includes('"type":"user"')) continue
       const row = parseJsonLine(line)
       if (row === null || row.type !== 'user' || row.isSidechain === true) continue
-      const said = humanText(row)
+      const said = openingText(row)
       if (said !== null && said.length >= MIN_OPENING_LENGTH) prompts.push(said)
       if (prompts.length >= OPENING_COUNT) break
     }
@@ -484,10 +497,11 @@ function applyLine(cursor: TranscriptCursor, line: string): void {
       if (digest.pendingTool !== null && QUESTION_TOOLS.has(digest.pendingTool)) digest.lastAction = { kind: 'answered' }
       digest.pendingTool = null
     }
+    // A newly started session: while the opening isn't full yet, messages read incrementally count as opening too
+    const opening = openingText(row)
+    if (opening !== null && digest.openingPrompts.length < OPENING_COUNT && opening.length >= MIN_OPENING_LENGTH) digest.openingPrompts.push(opening)
     const said = humanText(row)
     if (said !== null) {
-      // A newly started session: while the opening isn't full yet, messages read incrementally count as opening too
-      if (digest.openingPrompts.length < OPENING_COUNT && said.length >= MIN_OPENING_LENGTH) digest.openingPrompts.push(said)
       digest.promptTimes.push(at)
       digest.recentTurns.push({ at, actor: 'you', text: said })
     }
@@ -532,7 +546,7 @@ function noteBashLaunch(cursor: TranscriptCursor, block: ContentBlock, at: numbe
   const input = block.input ?? {}
   if (block.type !== 'tool_use' || block.name !== 'Bash' || typeof input.command !== 'string' || block.id === undefined) return
   const description = typeof input.description === 'string' && input.description ? input.description : input.command
-  cursor.launching.set(block.id, { description: description.slice(0, 200), command: input.command.slice(0, 400), startedAt: at, background: input.run_in_background === true })
+  cursor.launching.set(block.id, { description: description.slice(0, 200), startedAt: at, background: input.run_in_background === true })
 }
 
 // A subagent without finished isn't necessarily running: one you interrupted, or whose session was closed, never gets it

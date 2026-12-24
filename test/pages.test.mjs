@@ -124,7 +124,6 @@ async function openBoard(mode, { language = 'en-US', subscribe = true } = {}) {
 }
 
 const byName = (snapshot, name) => snapshot.strips.find((strip) => strip.name === name)
-const groupNamed = (snapshot, name) => snapshot.groups.find((group) => group.name === name)
 const noNetwork = (page) => {
   assert.deepEqual(page.calls.fetch, [], 'the static build made a request')
   assert.equal(page.calls.eventSource, 0, 'the static build opened an event stream')
@@ -133,8 +132,8 @@ const noNetwork = (page) => {
 test('S1 the first snapshot is the demo board, and nothing touches the network', async () => {
   const page = await openBoard('pages')
   const snapshot = page.latest()
-  assert.equal(snapshot.strips.length + snapshot.retired.length, 8)
-  assert.deepEqual(snapshot.groups.map((group) => group.name), ['Platform', 'Checkout', 'Docs'])
+  assert.equal(snapshot.strips.length + snapshot.retired.length, 9)
+  assert.deepEqual(new Set(snapshot.strips.map((strip) => strip.category)), new Set(['work', 'startup', 'learning', 'life', 'tools']), 'every group has a session')
   assert.equal(snapshot.lang, 'en')
   assert.equal(snapshot.error, null)
   assert.ok(snapshot.usage !== null)
@@ -163,7 +162,7 @@ test('S2 the language follows navigator.language (zh* -> zh, else en) and the to
   page.restore()
 })
 
-test('S3 session writes: rename, group, retire, restore, with the server rules and wording', async () => {
+test('S3 session writes: rename, retire, restore, with the server rules and wording', async () => {
   const page = await openBoard('pages')
   const first = page.latest()
   const auth = byName(first, 'Migrate auth to OAuth2')
@@ -173,85 +172,44 @@ test('S3 session writes: rename, group, retire, restore, with the server rules a
   await assert.rejects(page.api.postAction(auth.sessionId, 'rename', { name: 'two\nlines' }), (err) => err.status === 400)
   await assert.rejects(page.api.postAction('de100099-0000-4000-8000-000000000000', 'rename', { name: 'x' }), (err) => err.status === 404)
 
-  const checkout = groupNamed(first, 'Checkout')
-  await page.api.postAction(auth.sessionId, 'group', { groupId: checkout.id })
-  assert.equal(page.latest().strips.find((strip) => strip.sessionId === auth.sessionId).groupId, checkout.id)
-  await page.api.postAction(auth.sessionId, 'group', { groupId: null })
-  assert.equal(page.latest().strips.find((strip) => strip.sessionId === auth.sessionId).groupId, null)
-
   // An interactive session is only hidden; a running background session is stopped first, so it stays hidden instead of coming straight back
-  const docs = byName(first, 'Write v2 API docs')
+  const raft = byName(first, 'Understand how Raft picks a leader')
   const audit = byName(first, 'Nightly dependency audit')
-  await page.api.postAction(docs.sessionId, 'retire')
+  await page.api.postAction(raft.sessionId, 'retire')
   await page.api.postAction(audit.sessionId, 'retire')
   await page.api.postLang('en')
   const retired = page.latest()
-  assert.deepEqual(new Set(retired.retired.map((row) => row.name)), new Set(['Write v2 API docs', 'Nightly dependency audit']))
+  assert.deepEqual(new Set(retired.retired.map((row) => row.name)), new Set(['Understand how Raft picks a leader', 'Nightly dependency audit']))
   assert.equal(retired.strips.some((strip) => strip.sessionId === audit.sessionId), false)
 
-  await page.api.postAction(docs.sessionId, 'unretire')
+  await page.api.postAction(raft.sessionId, 'unretire')
   assert.deepEqual(page.latest().retired.map((row) => row.name), ['Nightly dependency audit'])
-  assert.equal(page.latest().strips.some((strip) => strip.sessionId === docs.sessionId), true)
+  assert.equal(page.latest().strips.some((strip) => strip.sessionId === raft.sessionId), true)
   noNetwork(page)
   page.restore()
 })
 
-test('S4 group writes: create, rename, drag reorder, delete, with the server rules', async () => {
-  const page = await openBoard('pages')
-  const auth = byName(page.latest(), 'Migrate auth to OAuth2')
-  await page.api.postGroup('create', { name: 'Scratch', sessionId: auth.sessionId })
-  const scratch = groupNamed(page.latest(), 'Scratch')
-  assert.equal(page.latest().strips.find((strip) => strip.sessionId === auth.sessionId).groupId, scratch.id)
-  assert.match(scratch.id, /^g[0-9a-f]{8}$/)
-
-  await page.api.postGroup('rename', { id: scratch.id, name: 'Scratch pad' })
-  assert.ok(groupNamed(page.latest(), 'Scratch pad'))
-  await assert.rejects(page.api.postGroup('rename', { id: scratch.id, name: '' }), (err) => err.status === 400)
-  await assert.rejects(page.api.postGroup('create', { name: 'Platform' }), (err) => err.status === 409)
-  await assert.rejects(page.api.postGroup('rename', { id: 'g00000000', name: 'x' }), (err) => err.status === 404)
-  await assert.rejects(page.api.postGroup('create', { name: 'x'.repeat(31) }), (err) => err.status === 400)
-
-  // Dragging a header sends "move before whom"; null means the end. "Ungrouped" (id none) takes part like a group
-  const names = () => page.latest().groups.map((group) => group.name)
-  const ids = Object.fromEntries(page.latest().groups.map((group) => [group.name, group.id]))
-  assert.deepEqual(names(), ['Platform', 'Checkout', 'Docs', 'Scratch pad'])
-  await page.api.postGroup('move', { id: ids['Scratch pad'], before: ids.Platform })
-  assert.deepEqual(names(), ['Scratch pad', 'Platform', 'Checkout', 'Docs'])
-  await page.api.postGroup('move', { id: ids['Scratch pad'], before: null })
-  assert.deepEqual(names(), ['Platform', 'Checkout', 'Docs', 'Scratch pad'])
-  await page.api.postGroup('move', { id: 'none', before: ids.Platform })
-  assert.equal(page.latest().ungroupedAt, 0)
-  await assert.rejects(page.api.postGroup('move', { id: ids.Docs, before: 'g00000000' }), (err) => err.status === 404)
-
-  // Deleting a group sends its sessions back to ungrouped
-  await page.api.postGroup('delete', { id: scratch.id })
-  assert.equal(groupNamed(page.latest(), 'Scratch pad'), undefined)
-  assert.equal(page.latest().strips.find((strip) => strip.sessionId === auth.sessionId).groupId, null)
-  noNetwork(page)
-  page.restore()
-})
-
-test('S5 writes live in memory only: a fresh load starts from the fixtures again', async () => {
+test('S4 writes live in memory only: a fresh load starts from the fixtures again', async () => {
   const one = await openBoard('pages')
-  await one.api.postGroup('rename', { id: groupNamed(one.latest(), 'Docs').id, name: 'Changed' })
+  await one.api.postAction(byName(one.latest(), 'Migrate auth to OAuth2').sessionId, 'rename', { name: 'Changed' })
   await one.api.postLang('zh')
   const two = await openBoard('pages')
-  assert.deepEqual(two.latest().groups.map((group) => group.name), ['Platform', 'Checkout', 'Docs'])
+  assert.ok(byName(two.latest(), 'Migrate auth to OAuth2'))
   assert.equal(two.latest().lang, 'en')
   one.restore()
   two.restore()
 })
 
-test('S6 a delivered snapshot is a copy: a later write does not change it behind the page', async () => {
+test('S5 a delivered snapshot is a copy: a later write does not change it behind the page', async () => {
   const page = await openBoard('pages')
   const before = page.latest()
-  await page.api.postGroup('rename', { id: groupNamed(before, 'Docs').id, name: 'Changed' })
-  assert.ok(groupNamed(before, 'Docs'), 'the earlier snapshot was edited in place')
-  assert.ok(groupNamed(page.latest(), 'Changed'))
+  await page.api.postAction(byName(before, 'Migrate auth to OAuth2').sessionId, 'rename', { name: 'Changed' })
+  assert.ok(byName(before, 'Migrate auth to OAuth2'), 'the earlier snapshot was edited in place')
+  assert.ok(byName(page.latest(), 'Changed'))
   page.restore()
 })
 
-test('S7 the board refreshes every few seconds while someone watches, and stops when the last one leaves', async () => {
+test('S6 the board refreshes every few seconds while someone watches, and stops when the last one leaves', async () => {
   const page = await openBoard('pages', { subscribe: false })
   mock.timers.enable({ apis: ['setInterval'] })
   try {
@@ -271,11 +229,10 @@ test('S7 the board refreshes every few seconds while someone watches, and stops 
   page.restore()
 })
 
-test('S8 contrast: the same api layer in a normal build does call the server', async () => {
+test('S7 contrast: the same api layer in a normal build does call the server', async () => {
   const page = await openBoard('development')
   await page.api.postLang('zh')
-  await page.api.postGroup('create', { name: 'x' })
   await page.api.postAction('de100001-7e57-4000-8000-000000000001', 'retire')
-  assert.deepEqual(page.calls.fetch, ['/api/settings', '/api/groups/create', '/api/sessions/de100001-7e57-4000-8000-000000000001/retire'])
+  assert.deepEqual(page.calls.fetch, ['/api/settings', '/api/sessions/de100001-7e57-4000-8000-000000000001/retire'])
   page.restore()
 })

@@ -67,7 +67,7 @@ export const config = {
   host: '127.0.0.1',
   /** PORT */
   port: integerFromEnv('PORT', DEFAULT_PORT, 65535),
-  /** FLIGHTSTRIP_STATE_DIR: groups, retired list, brief cache, usage reports, session-written todos.
+  /** FLIGHTSTRIP_STATE_DIR: retired list, brief and group cache, usage reports, session-written todos.
    *  Outside the repo on purpose: a package run from the npx cache is ephemeral.
    *  scripts/todo.mjs, scripts/statusline.mjs, hooks/todo-reminder.mjs and lib/paths.mjs repeat this default because
    *  they run standalone (test/paths.test.mjs checks they agree). */
@@ -81,11 +81,11 @@ export const config = {
   /** FLIGHTSTRIP_LANG (en | zh): the language when nothing is saved in <state dir>/settings.json yet; null = follow the system locale */
   lang: langFromEnv('FLIGHTSTRIP_LANG'),
   /** FLIGHTSTRIP_DEMO=1 (or `flightstrip --demo`): serve fictional sessions from shared/demo.ts. Reads nothing from
-   *  the Claude directory, never runs `claude`, keeps every write (groups, renames, retire) in memory */
+   *  the Claude directory, never runs `claude`, keeps every write (renames, retire) in memory */
   demo: switchFromEnv('FLIGHTSTRIP_DEMO', false),
-  /** FLIGHTSTRIP_BRIEFS=off: no `claude -p` calls for goals, progress or job names */
+  /** FLIGHTSTRIP_BRIEFS=off: no `claude -p` calls for goals, progress, job names or groups */
   briefsEnabled: switchFromEnv('FLIGHTSTRIP_BRIEFS', true),
-  /** FLIGHTSTRIP_ALERTS=off: no macOS notification when memory stays tight (the dashboard still holds its own Haiku calls) */
+  /** FLIGHTSTRIP_ALERTS=off: no macOS notification when memory stays tight (the dashboard still holds its own model calls) */
   alertsEnabled: switchFromEnv('FLIGHTSTRIP_ALERTS', true),
   /** FLIGHTSTRIP_CONTEXT_LINE: the token count the context meter treats as "full" */
   contextLine: integerFromEnv('FLIGHTSTRIP_CONTEXT_LINE', DEFAULT_CONTEXT_LINE, Number.MAX_SAFE_INTEGER),

@@ -4,8 +4,7 @@ import { shownTranslator } from './i18n.tsx'
 // Write actions. The X-Flightstrip header is the marker the server accepts from the local page; other sites can't send a
 // cross-origin request carrying it. X-Flightstrip-Token is the token the page got when the CLI opened it; other programs
 // on this machine (another user, an app in a sandbox) can't get it
-export type SessionAction = 'rename' | 'retire' | 'unretire' | 'group'
-export type GroupOp = 'create' | 'rename' | 'delete' | 'move'
+export type SessionAction = 'rename' | 'retire' | 'unretire'
 
 const TOKEN_KEY = 'flightstrip-write-token'
 
@@ -48,11 +47,6 @@ async function post(path: string, body: Record<string, unknown>): Promise<Record
 export async function postAction(sessionId: string, action: SessionAction, body: Record<string, unknown> = {}): Promise<void> {
   if (__STATIC_DEMO__) (await import('./staticDemo.ts')).applyAction(sessionId, action, body)
   else await post(`/api/sessions/${sessionId}/${action}`, body)
-}
-
-export async function postGroup(op: GroupOp, body: Record<string, unknown>): Promise<void> {
-  if (__STATIC_DEMO__) (await import('./staticDemo.ts')).applyGroupOp(op, body)
-  else await post(`/api/groups/${op}`, body)
 }
 
 /** Act on a row of the memory ranking: end, pause or resume. force only matters for end: the row would not exit on its own.

@@ -3,7 +3,7 @@
 //    messages stay the same, so roughly once per session
 // 2. Progress: a plain-language summary of the latest progress, ticking off todos that are done.
 //    Updated once per turn (when the session stops running)
-// Also gives background jobs a plain-language name: a description written in the other language than the page's
+// Also gives the background command a session's state rests on a plain-language name: a description written in the other language than the page's
 // is translated once and stored in job-names.json in the state dir (a description already in the page's language is shown as is).
 // Everything Haiku writes is in the page's language (server/lang.ts), and both caches keep one section per language:
 // switching the language shows nothing from the other one, writes the new language once, and switching back finds
@@ -12,18 +12,13 @@
 // (collect is driven by refresh).
 // Measured 2026-11-07: one extraction is about 1.3K input + 0.5K output tokens, 0.0008 USD, 4 seconds.
 // With FLIGHTSTRIP_BRIEFS=off none of this runs: no `claude -p` calls, no cache files read or written.
-import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFile, rename, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import { promisify } from 'node:util'
 import { LANGS, type Lang } from '../shared/i18n/index.ts'
 import type { TodoItem } from '../shared/types.ts'
-import { memoryTight } from './alerts.ts'
 import { config } from './config.ts'
-import { currentLang, serverT } from './lang.ts'
-
-const runFile = promisify(execFile)
+import { currentLang } from './lang.ts'
+import { ask, canCall, retryDelay } from './model.ts'
+import { readState, writeState } from './state.ts'
 
 /** One line of the recent transcript handed to Haiku; the label in front of it is added in the language of the prompt */
 export interface RecentLine {
@@ -158,23 +153,17 @@ const WORKING_REFRESH_MS = 10 * 60_000
 // times a minute, and each flip used to rewrite the progress (2026-11-11 log: 26% of calls came within a minute of the
 // previous one)
 const PROGRESS_MIN_GAP_MS = 2 * 60_000
-// The first retry after a failure waits this long; each further failure doubles it, up to RETRY_MAX_MS
-const RETRY_AFTER_MS = 15 * 60_000
-const RETRY_MAX_MS = 4 * 3_600_000
 // A session not on the board for this long loses its todos and progress; at most this many job names are kept (oldest
 // dropped first)
 const FORGET_SESSION_MS = 30 * 24 * 3_600_000
 const KEEP_NAMES = 2000
-// Runaway guard: at most this many calls per hour; a single call costing more than the cap disables everything
-const CALLS_PER_HOUR = 90
-const MAX_CALL_COST_USD = 0.02
 const OPENING_LIMIT = 1500
-const CALL_TIMEOUT_MS = 90_000
+const CACHE_FILE = 'briefs.json'
+const NAMES_FILE = 'job-names.json'
+const NAME_FAILURES_FILE = 'job-names-failed.json'
 
-let cwd: string | null = null
-let cachePath: string | null = null
-let namesPath: string | null = null
-let nameFailuresPath: string | null = null
+// Stays false with FLIGHTSTRIP_BRIEFS=off, which makes requestBrief and jobNameOf no-ops
+let started = false
 type ByLang<T> = Record<Lang, Record<string, T>>
 type NameFailure = { attempts: number; lastAt: number }
 // Description in the other language → name in this one, and sessionId → todos and progress, both per language
@@ -189,19 +178,11 @@ const naming = new Set<string>()
 let onUpdate: () => void = () => {}
 const pending = new Map<string, BriefJob>()
 let working = false
-// Set when the cost guard trips: what one call cost and how many turns it took
-let disabled: { cost: number | undefined; turns: number | undefined } | null = null
-const recentCalls: number[] = []
 
 /** Reads a cache file of the shape { en: {…}, zh: {…} }. A missing, corrupt or older-format file (a flat map) reads as empty: it is rebuilt as the board is used */
-async function readByLang<T>(path: string): Promise<ByLang<T>> {
+async function readByLang<T>(name: string): Promise<ByLang<T>> {
   const empty: ByLang<T> = { en: {}, zh: {} }
-  let parsed: Record<string, unknown>
-  try {
-    parsed = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>
-  } catch {
-    return empty
-  }
+  const parsed = (await readState(name)) as Record<string, unknown> | null
   for (const lang of LANGS) {
     const section = parsed?.[lang]
     if (typeof section === 'object' && section !== null && !Array.isArray(section)) empty[lang] = section as Record<string, T>
@@ -211,23 +192,14 @@ async function readByLang<T>(path: string): Promise<ByLang<T>> {
 
 export async function startBriefs(onDone: () => void): Promise<void> {
   if (!config.briefsEnabled) {
-    // cwd stays null, which makes requestBrief, jobNameOf and drain no-ops
-    console.log('[brief] off (FLIGHTSTRIP_BRIEFS=off), not calling Haiku')
+    console.log('[brief] off (FLIGHTSTRIP_BRIEFS=off), not calling Haiku or Sonnet')
     return
   }
-  cwd = config.stateDir
-  cachePath = join(cwd, 'briefs.json')
-  namesPath = join(cwd, 'job-names.json')
-  nameFailuresPath = join(cwd, 'job-names-failed.json')
   onUpdate = onDone
-  entries = await readByLang<BriefEntry>(cachePath)
-  names = await readByLang<string>(namesPath)
-  nameFailures = await readByLang<NameFailure>(nameFailuresPath)
-}
-
-/** Backoff: after `failures` failures in a row, how long until the next try */
-function retryDelay(failures: number): number {
-  return Math.min(RETRY_MAX_MS, RETRY_AFTER_MS * 2 ** Math.max(0, failures - 1))
+  entries = await readByLang<BriefEntry>(CACHE_FILE)
+  names = await readByLang<string>(NAMES_FILE)
+  nameFailures = await readByLang<NameFailure>(NAME_FAILURES_FILE)
+  started = true
 }
 
 /** Whether a description can be named in this language now: it needs a name and has none, isn't being named, hasn't
@@ -238,15 +210,6 @@ function canName(description: string, lang: Lang, now: number): boolean {
   return failed === undefined || (failed.attempts < NAME_ATTEMPTS && now - failed.lastAt >= retryDelay(failed.attempts))
 }
 
-/** Why Haiku isn't writing todos and progress right now; null while it writes as usual. Memory pressure is briefsHeld */
-export function briefsPausedReason(now = Date.now()): string | null {
-  if (disabled !== null) return serverT('briefs.paused.cost', { cost: String(disabled.cost ?? '?'), turns: String(disabled.turns ?? '?') })
-  const lastHour = recentCalls.filter((at) => now - at <= 3_600_000)
-  if (lastHour.length < CALLS_PER_HOUR) return null
-  const resume = new Date(lastHour[0] + 3_600_000)
-  return serverT('briefs.paused.hourly', { count: CALLS_PER_HOUR, time: `${resume.getHours()}:${String(resume.getMinutes()).padStart(2, '0')}` })
-}
-
 const HAS_CHINESE = /[\u4e00-\u9fff]/
 
 /** A description is written in Chinese or (usually) English; it needs a name only when that is not the language of the page */
@@ -254,13 +217,13 @@ function needsName(description: string, lang: Lang): boolean {
   return HAS_CHINESE.test(description) ? lang !== 'zh' : lang !== 'en'
 }
 
-/** Plain-language name of a background job; until it is translated the original text is returned and the description is queued */
+/** Plain-language name of a background command; until it is translated the original text is returned and the description is queued */
 export function jobNameOf(description: string): string {
   const lang = currentLang()
   if (!needsName(description, lang)) return description
   const name = names[lang][description]
   if (name !== undefined) return name
-  if (cwd !== null && disabled === null && canName(description, lang, Date.now())) {
+  if (started && canName(description, lang, Date.now())) {
     pendingNames.add(description)
     void drain()
   }
@@ -297,7 +260,7 @@ function needsProgress(job: BriefJob, entry: BriefEntry | undefined, now: number
 
 /** collect calls this every round for the strips on display; unchanged ones are skipped and cost nothing */
 export function requestBrief(job: BriefJob): void {
-  if (cwd === null || disabled !== null) return
+  if (!started) return
   const now = Date.now()
   const entry = entries[currentLang()][job.sessionId]
   if (entry !== undefined) entry.seenAt = now
@@ -311,13 +274,7 @@ async function drain(): Promise<void> {
   if (working) return
   working = true
   try {
-    while ((pending.size > 0 || pendingNames.size > 0) && disabled === null) {
-      const now = Date.now()
-      while (recentCalls.length > 0 && now - recentCalls[0] > 3_600_000) recentCalls.shift()
-      if (recentCalls.length >= CALLS_PER_HOUR) break
-      // No new `claude` processes while memory is tight (each is about 170 MB and half a core for a few seconds).
-      // The queue stays; the next collection knocks again
-      if (memoryTight()) break
+    while ((pending.size > 0 || pendingNames.size > 0) && canCall('haiku')) {
       // Naming handles a whole batch in one call, so do it first
       if (pendingNames.size > 0) {
         if (await runNames()) {
@@ -353,7 +310,7 @@ async function runJob(job: BriefJob): Promise<void> {
   try {
     if (needsTodos(job, entry)) {
       const opening = job.opening.map((text, i) => prompts.openingLine(i + 1, text.slice(0, OPENING_LIMIT))).join('\n\n')
-      const todos = parseTodos(await askHaiku(`${job.sessionId.slice(0, 8)} todos`, prompts.todo, opening), prompts.todoLimit)
+      const todos = parseTodos(await ask('haiku', `${job.sessionId.slice(0, 8)} todos`, prompts.todo, opening), prompts.todoLimit)
       if (todos.length === 0) throw new Error('todo extraction came back empty')
       entry.todoKey = keyOf(job.opening)
       entry.todos = todos
@@ -366,7 +323,7 @@ async function runJob(job: BriefJob): Promise<void> {
       const list = checklist.map((todo, i) => `${i + 1}. ${todo.done ? prompts.doneMark : ''}${todo.text}`).join('\n') || prompts.noTodos
       const recent = job.recent.map((line) => `${prompts.roleLabels[line.role]}${line.text}`).join('\n')
       const input = `${prompts.checklistHeading}\n${list}\n\n${prompts.recentHeading}\n${recent}`
-      const reply = parseProgress(await askHaiku(`${job.sessionId.slice(0, 8)} progress`, prompts.progress, input), prompts.progressLimit)
+      const reply = parseProgress(await ask('haiku', `${job.sessionId.slice(0, 8)} progress`, prompts.progress, input), prompts.progressLimit)
       entry.progress = reply.progress
       // Ticks on manual todos are kept by the session itself; Haiku only sees the last few turns, and anything ticked stays ticked
       if (job.manual === null) {
@@ -416,7 +373,7 @@ async function runNames(): Promise<boolean> {
   let named = new Map<number, string>()
   try {
     const input = batch.map((d, i) => `${i + 1}. ${d.replace(/\s+/g, ' ')}`).join('\n')
-    named = parseNames(await askHaiku(`naming ${batch.length}`, prompt, input), batch.length, nameLimit)
+    named = parseNames(await ask('haiku', `naming ${batch.length}`, prompt, input), batch.length, nameLimit)
     if (named.size < batch.length) console.warn(`[brief] naming answered ${named.size}/${batch.length}; the rest is retried later`)
   } catch (err) {
     console.warn(`[brief] naming failed: ${(err as Error).message}`)
@@ -447,72 +404,8 @@ function keepLatest<T>(byLang: ByLang<T>, limit: number): ByLang<T> {
 async function saveNames(): Promise<void> {
   names = keepLatest(names, KEEP_NAMES)
   nameFailures = keepLatest(nameFailures, KEEP_NAMES)
-  if (namesPath !== null) await writeAtomic(namesPath, names)
-  if (nameFailuresPath !== null) await writeAtomic(nameFailuresPath, nameFailures)
-}
-
-async function writeAtomic(path: string, value: unknown): Promise<void> {
-  const temp = `${path}.tmp`
-  await writeFile(temp, JSON.stringify(value))
-  await rename(temp, path)
-}
-
-interface HaikuReply {
-  result?: string
-  is_error?: boolean
-  num_turns?: number
-  total_cost_usd?: number
-}
-
-function parseReply(stdout: string): HaikuReply | null {
-  try {
-    return JSON.parse(stdout) as HaikuReply
-  } catch {
-    return null
-  }
-}
-
-/** The cost guard: one call over MAX_CALL_COST_USD, or more than one turn (it must not use tools), switches everything off */
-function guardCost(reply: HaikuReply): void {
-  if ((reply.total_cost_usd ?? 0) > MAX_CALL_COST_USD || (reply.num_turns ?? 0) > 1) {
-    disabled = { cost: reply.total_cost_usd, turns: reply.num_turns }
-    console.warn(`[brief] one call cost ${reply.total_cost_usd} USD over ${reply.num_turns} turns, more than expected; summaries are now off`)
-  }
-}
-
-async function askHaiku(label: string, systemPrompt: string, input: string): Promise<string> {
-  recentCalls.push(Date.now())
-  const child = runFile(
-    'claude',
-    [
-      '-p', '--model', 'haiku', '--output-format', 'json', '--no-session-persistence',
-      // No tools, no MCP, none of your hooks: a one-shot plain-text rewrite, so the conversation content can't touch anything
-      '--tools', '', '--strict-mcp-config', '--setting-sources', 'project',
-      '--system-prompt', systemPrompt,
-    ],
-    { cwd: cwd as string, timeout: CALL_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, MAX_THINKING_TOKENS: '0' } },
-  )
-  child.child.stdin?.end(input)
-  let stdout: string
-  try {
-    ({ stdout } = await child)
-  } catch (err) {
-    // A non-zero exit often still prints JSON (is_error, what the call cost): it goes through the cost guard all the
-    // same, and the log gets the real cause instead of a bare "Command failed"
-    const failure = err as Error & { stdout?: string; stderr?: string; code?: number | string; killed?: boolean }
-    const reply = parseReply(failure.stdout ?? '')
-    if (reply !== null) guardCost(reply)
-    const how = failure.killed ? 'timed out' : `exit code ${failure.code ?? '?'}`
-    const why = reply?.result ?? ((failure.stderr ?? '').trim().split('\n').at(-1) || failure.message.split('\n')[0])
-    throw new Error(`${label}: the Haiku call failed (${how}): ${why.slice(0, 300)}`)
-  }
-  const reply = parseReply(stdout)
-  if (reply === null) throw new Error(`${label}: Haiku's output isn't JSON: ${stdout.slice(0, 200)}`)
-  guardCost(reply)
-  // Log the cost of every call on one line so the log can be reconciled
-  console.log(`[brief] ${label} ${reply.total_cost_usd ?? '?'} USD`)
-  if (reply.is_error === true || typeof reply.result !== 'string') throw new Error(`${label}: Haiku returned no result: ${String(reply.result ?? stdout).slice(0, 200)}`)
-  return reply.result
+  await writeState(NAMES_FILE, names)
+  await writeState(NAME_FAILURES_FILE, nameFailures)
 }
 
 function parseTodos(text: string, limit: number): string[] {
@@ -539,5 +432,5 @@ async function save(): Promise<void> {
       if (now - (entry.seenAt ?? entry.progressAt ?? entry.failedAt ?? now) > FORGET_SESSION_MS) delete entries[lang][sessionId]
     }
   }
-  if (cachePath !== null) await writeAtomic(cachePath, entries)
+  await writeState(CACHE_FILE, entries)
 }

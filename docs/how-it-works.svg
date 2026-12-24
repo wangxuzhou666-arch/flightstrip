@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="426" viewBox="0 0 960 426" role="img" aria-labelledby="title desc">
   <title id="title">How flightstrip works</title>
-  <desc id="desc">Claude Code sessions write session, job and transcript files to ~/.claude. The flightstrip server on 127.0.0.1 reads them, parses only new lines, builds one snapshot and streams it to your browser. Optional: Haiku writes goal and progress lines; a setup hook lets each session keep its own checklist in ~/.flightstrip.</desc>
+  <desc id="desc">Claude Code sessions write session, job and transcript files to ~/.claude. The flightstrip server on 127.0.0.1 reads them, parses only new lines, builds one snapshot and streams it to your browser. Optional: Haiku writes goal and progress lines and Sonnet sorts new sessions into groups; a setup hook lets each session keep its own checklist in ~/.flightstrip.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0 0 L10 5 L0 10 z" fill="#59636e"/>
@@ -69,15 +69,15 @@
   <path class="wire" d="M510 240 V310" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
   <rect class="box" x="400" y="312" width="220" height="86" rx="10"/>
   <text class="mono" x="420" y="340" style="font-size:13px;font-weight:600">~/.flightstrip</text>
-  <text class="sub" x="420" y="360">groups, names, checklists</text>
+  <text class="sub" x="420" y="360">checklists, summaries, groups</text>
   <text class="sub" x="420" y="378">and caches</text>
 
-  <!-- optional: Haiku summaries -->
+  <!-- optional: Haiku summaries, Sonnet grouping -->
   <path class="wire-optional" d="M620 214 H668 V355 H714" marker-end="url(#arrow)"/>
   <rect class="optional" x="716" y="312" width="216" height="86" rx="10"/>
-  <text class="title" x="736" y="340" style="font-size:14px">Haiku via claude -p</text>
-  <text class="sub" x="736" y="360">optional: writes the goal and</text>
-  <text class="sub" x="736" y="378">progress lines, with no tools</text>
+  <text class="title" x="736" y="340" style="font-size:14px">Models via claude -p</text>
+  <text class="sub" x="736" y="360">optional: Haiku sums up progress,</text>
+  <text class="sub" x="736" y="378">Sonnet picks the group; no tools</text>
 
   <!-- optional: the setup hook -->
   <path class="wire-optional" d="M178 278 V310" marker-end="url(#arrow)"/>
