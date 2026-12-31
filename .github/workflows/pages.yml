@@ -18,7 +18,8 @@ permissions:
 # One deployment at a time; a run already deploying is allowed to finish instead of being cut off by the next push
 concurrency:
   group: pages
-  cancel-in-progress: false
+  # A scheduled no-op must never replace a pending push deployment.
+  queue: max
 
 jobs:
   check:
